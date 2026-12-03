@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { 
   Wifi, 
@@ -19,11 +20,18 @@ import { syncEngine, SyncEngineState } from "@/lib/syncEngine";
 import { getPendingSyncQueue, SyncQueueItem } from "@/lib/offlineDb";
 
 export default function OfflineSyncBanner() {
+  const pathname = usePathname();
+  const isStaffPortal = Boolean(pathname?.includes("/dashboard"));
+  const [mounted, setMounted] = useState(false);
   const [state, setState] = useState<SyncEngineState>(syncEngine.getState());
   const [queueItems, setQueueItems] = useState<SyncQueueItem[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [showSyncSuccessToast, setShowSyncSuccessToast] = useState(false);
   const [prevStatus, setPrevStatus] = useState(state.status);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     const unsubscribe = syncEngine.subscribe((newState) => {
@@ -66,6 +74,19 @@ export default function OfflineSyncBanner() {
       return isoStr;
     }
   };
+
+  if (!mounted) return null;
+
+  // On public guest-facing pages, stay completely invisible while online & synced
+  if (
+    !isStaffPortal &&
+    state.isOnline &&
+    !state.isSyncing &&
+    state.pendingCount === 0 &&
+    !isModalOpen
+  ) {
+    return null;
+  }
 
   return (
     <>

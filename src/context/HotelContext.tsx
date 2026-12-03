@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback } from "react";
+import React, { createContext, useContext, useState, useEffect, useRef, ReactNode, useCallback } from "react";
 import {
   signInWithEmailAndPassword,
   signOut,
@@ -8,6 +8,7 @@ import {
   User as FirebaseUser,
 } from "firebase/auth";
 import { auth } from "@/lib/firebase";
+import { authFetch } from "@/lib/authFetch";
 import { CustomerAdvance } from "@/types/finance";
 import {
   STORES,
@@ -19,6 +20,7 @@ import {
   getMetadata,
 } from "@/lib/offlineDb";
 import { syncEngine } from "@/lib/syncEngine";
+import { findCategoryExact, roomMatchesCategory, getCategoryPriceStatus } from "@/lib/roomCategories";
 
 export type UserRole = "admin" | "manager" | "cashier" | "receptionist" | "accountant";
 
@@ -197,6 +199,7 @@ interface HotelContextType {
   firebaseUser: FirebaseUser | null;
   authLoading: boolean;
   dataLoading: boolean;
+  refreshData: () => Promise<void>;
   login: (email: string, password: string) => Promise<AuthUser>;
   logout: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
@@ -217,6 +220,7 @@ interface HotelContextType {
   addInHouseGuest: (guest: Omit<InHouseGuest, "id" | "checkedInAt">) => void;
   checkOutGuest: (id: string) => void;
   roomsData: RoomRecord[];
+  roomsLoaded: boolean;
   updateRoomStatus: (roomId: string, status: RoomStatus) => void;
   addRoom: (room: Omit<RoomRecord, never>) => Promise<void>;
   editRoom: (roomId: string, updates: Partial<RoomRecord>) => Promise<void>;
@@ -252,6 +256,19 @@ export const DEMO_ACCOUNTS = [
   { email: "accounts@hollywoodhotel.rw", password: "Account@2050", role: "accountant" as UserRole },
 ];
 
+function ensureUniqueIds<T extends { id: string }>(items: T[]): T[] {
+  const seen = new Map<string, number>();
+  return items
+    .filter((item) => Boolean(item && item.id))
+    .map((item) => {
+      const baseId = String(item.id);
+      const count = seen.get(baseId) || 0;
+      seen.set(baseId, count + 1);
+      if (count === 0) return item;
+      return { ...item, id: `${baseId}-dup${count + 1}` };
+    });
+}
+
 export function HotelProvider({ children }: { children: ReactNode }) {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
@@ -262,6 +279,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
   const [conferenceBookings, setConferenceBookings] = useState<ConferenceBooking[]>([]);
   const [inHouseGuests, setInHouseGuests] = useState<InHouseGuest[]>([]);
   const [roomsData, setRoomsData] = useState<RoomRecord[]>([]);
+  const [roomsLoaded, setRoomsLoaded] = useState(false);
   const [dailySalesReport, setDailySalesReport] = useState<DailySalesReport | null>(null);
   const [dailySalesHistory, setDailySalesHistory] = useState<any[]>([]);
   const [isGeneratingReport, setIsGeneratingReport] = useState(false);
@@ -301,15 +319,18 @@ export function HotelProvider({ children }: { children: ReactNode }) {
           getMetadata<AuthUser>("cachedAuthUser"),
         ]);
 
-        if (cachedRooms.length > 0) setRoomsData(cachedRooms);
-        if (cachedSauna.length > 0) setSaunaBookings(cachedSauna);
-        if (cachedBookings.length > 0) setBookings(cachedBookings);
-        if (cachedGuests.length > 0) setInHouseGuests(cachedGuests);
-        if (cachedEvents.length > 0) setConferenceBookings(cachedEvents);
-        if (cachedExpenses.length > 0) setExpenses(cachedExpenses);
-        if (cachedRevenues.length > 0) setOtherRevenues(cachedRevenues);
+        if (cachedRooms.length > 0) {
+          setRoomsData(ensureUniqueIds(cachedRooms));
+          setRoomsLoaded(true);
+        }
+        if (cachedSauna.length > 0) setSaunaBookings(ensureUniqueIds(cachedSauna));
+        if (cachedBookings.length > 0) setBookings(ensureUniqueIds(cachedBookings));
+        if (cachedGuests.length > 0) setInHouseGuests(ensureUniqueIds(cachedGuests));
+        if (cachedEvents.length > 0) setConferenceBookings(ensureUniqueIds(cachedEvents));
+        if (cachedExpenses.length > 0) setExpenses(ensureUniqueIds(cachedExpenses));
+        if (cachedRevenues.length > 0) setOtherRevenues(ensureUniqueIds(cachedRevenues));
         if (cachedHistory.length > 0) setDailySalesHistory(cachedHistory);
-        if (cachedAdvances.length > 0) setCustomerAdvances(cachedAdvances);
+        if (cachedAdvances.length > 0) setCustomerAdvances(ensureUniqueIds(cachedAdvances));
         if (cachedStaff.length > 0) setStaffUsers(cachedStaff);
 
         // Restore cached offline session if available
@@ -324,8 +345,9 @@ export function HotelProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const fetchStaffUsers = async (): Promise<StaffUserItem[]> => {
+    if (!auth.currentUser) return [];
     try {
-      const res = await fetch("/api/admin/users");
+      const res = await authFetch("/api/admin/users");
       const data = await res.json();
       if (data.success && Array.isArray(data.users)) {
         setStaffUsers(data.users);
@@ -338,9 +360,10 @@ export function HotelProvider({ children }: { children: ReactNode }) {
     return [];
   };
 
+  const staffUsersRef = useRef<StaffUserItem[]>([]);
   useEffect(() => {
-    fetchStaffUsers();
-  }, []);
+    staffUsersRef.current = staffUsers;
+  }, [staffUsers]);
 
   // Listen to Firebase auth state & handle offline fallback session
   useEffect(() => {
@@ -350,7 +373,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         const lowerEmail = fbUser.email.toLowerCase();
         let userToSet: AuthUser | null = null;
 
-        const found = staffUsers.find((u) => u.email.toLowerCase() === lowerEmail);
+        const found = staffUsersRef.current.find((u) => u.email.toLowerCase() === lowerEmail);
         if (found) {
           userToSet = {
             email: fbUser.email,
@@ -359,27 +382,42 @@ export function HotelProvider({ children }: { children: ReactNode }) {
             displayName: found.displayName,
           };
         } else {
-          const roster = STAFF_ROSTER[lowerEmail];
-          if (roster) {
-            userToSet = {
-              email: fbUser.email,
-              role: roster.role,
-              uid: fbUser.uid,
-              displayName: roster.displayName,
-            };
-          } else {
-            try {
-              const freshList = await fetchStaffUsers();
-              const freshFound = freshList.find((u) => u.email.toLowerCase() === lowerEmail);
-              if (freshFound) {
-                userToSet = {
-                  email: fbUser.email,
-                  role: freshFound.role,
-                  uid: fbUser.uid,
-                  displayName: freshFound.displayName,
-                };
-              }
-            } catch (_) {}
+          try {
+            const tokenRes = await fbUser.getIdTokenResult();
+            const claimRole = tokenRes.claims?.role as UserRole | undefined;
+            if (claimRole) {
+              userToSet = {
+                email: fbUser.email,
+                role: claimRole,
+                uid: fbUser.uid,
+                displayName: fbUser.displayName || undefined,
+              };
+            }
+          } catch (_) {}
+
+          if (!userToSet) {
+            const roster = STAFF_ROSTER[lowerEmail];
+            if (roster) {
+              userToSet = {
+                email: fbUser.email,
+                role: roster.role,
+                uid: fbUser.uid,
+                displayName: roster.displayName,
+              };
+            } else {
+              try {
+                const freshList = await fetchStaffUsers();
+                const freshFound = freshList.find((u) => u.email.toLowerCase() === lowerEmail);
+                if (freshFound) {
+                  userToSet = {
+                    email: fbUser.email,
+                    role: freshFound.role,
+                    uid: fbUser.uid,
+                    displayName: freshFound.displayName,
+                  };
+                }
+              } catch (_) {}
+            }
           }
         }
 
@@ -387,23 +425,25 @@ export function HotelProvider({ children }: { children: ReactNode }) {
           setCurrentUser(userToSet);
           setMetadata("cachedAuthUser", userToSet).catch(console.error);
         }
+        fetchStaffUsers().catch(() => {});
       } else {
-        // If not logged in on Firebase, check if we have a valid offline session stored
-        getMetadata<AuthUser>("cachedAuthUser").then((cached) => {
-          if (cached && !navigator.onLine) {
-            setCurrentUser(cached);
-          } else if (!cached) {
-            setCurrentUser(null);
-          }
-        }).catch(() => {});
+        // If not logged in on Firebase, only use cached offline session when offline
+        if (typeof navigator !== "undefined" && !navigator.onLine) {
+          getMetadata<AuthUser>("cachedAuthUser").then((cached) => {
+            setCurrentUser(cached || null);
+          }).catch(() => setCurrentUser(null));
+        } else {
+          setCurrentUser(null);
+          setMetadata("cachedAuthUser", null).catch(() => {});
+        }
       }
       setAuthLoading(false);
     });
 
     return unsubscribe;
-  }, [staffUsers.length]);
+  }, []);
 
-  // Load baseline rooms and sauna catalog
+  // Load baseline public rooms catalog
   useEffect(() => {
     fetch("/api/rooms")
       .then((res) => res.json())
@@ -414,22 +454,19 @@ export function HotelProvider({ children }: { children: ReactNode }) {
           replaceStoreData(STORES.ROOMS, valid).catch(console.error);
         }
       })
-      .catch((e) => console.warn("Rooms live load failed, using local cache:", e));
-
-    fetch("/api/sauna")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.success && Array.isArray(data.bookings)) {
-          const valid = data.bookings.filter((b: any) => b.id);
-          setSaunaBookings(valid);
-          replaceStoreData(STORES.SAUNA, valid).catch(console.error);
-        }
-      })
-      .catch((e) => console.warn("Sauna live load failed, using local cache:", e));
+      .catch((e) => console.warn("Rooms live load failed, using local cache:", e))
+      .finally(() => setRoomsLoaded(true));
   }, []);
 
-  // Comprehensive data loader from backend
-  const loadAllFromServer = useCallback(async () => {
+  const loadInFlightRef = useRef(false);
+  const lastLoadAtRef = useRef(0);
+
+  // Comprehensive data loader from backend (authenticated staff)
+  const loadAllFromServer = useCallback(async (force = false) => {
+    if (!auth.currentUser) return;
+    if (loadInFlightRef.current) return;
+    if (!force && Date.now() - lastLoadAtRef.current < 4000) return;
+    loadInFlightRef.current = true;
     setDataLoading(true);
     try {
       const safeJson = async (res: Response): Promise<any> => {
@@ -451,15 +488,15 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         saunaRes,
         advancesRes,
       ] = await Promise.all([
-        fetch("/api/rooms"),
-        fetch("/api/bookings"),
-        fetch("/api/guests"),
-        fetch("/api/events"),
-        fetch("/api/expenses"),
-        fetch("/api/otherRevenues"),
-        fetch("/api/reports/history"),
-        fetch("/api/sauna"),
-        fetch("/api/advances"),
+        authFetch("/api/rooms"),
+        authFetch("/api/bookings"),
+        authFetch("/api/guests"),
+        authFetch("/api/events"),
+        authFetch("/api/expenses"),
+        authFetch("/api/otherRevenues"),
+        authFetch("/api/reports/history"),
+        authFetch("/api/sauna"),
+        authFetch("/api/advances"),
       ]);
 
       const [
@@ -485,32 +522,32 @@ export function HotelProvider({ children }: { children: ReactNode }) {
       ]);
 
       if (roomsJson.success && Array.isArray(roomsJson.rooms)) {
-        const valid = roomsJson.rooms.filter((r: any) => r.id);
+        const valid = ensureUniqueIds<RoomRecord>(roomsJson.rooms);
         setRoomsData(valid);
         replaceStoreData(STORES.ROOMS, valid).catch(console.error);
       }
       if (bookingsJson.success && Array.isArray(bookingsJson.bookings)) {
-        const valid = bookingsJson.bookings.filter((b: any) => b.id);
+        const valid = ensureUniqueIds<Booking>(bookingsJson.bookings);
         setBookings(valid);
         replaceStoreData(STORES.BOOKINGS, valid).catch(console.error);
       }
       if (guestsJson.success && Array.isArray(guestsJson.guests)) {
-        const valid = guestsJson.guests.filter((g: any) => g.id);
+        const valid = ensureUniqueIds<InHouseGuest>(guestsJson.guests);
         setInHouseGuests(valid);
         replaceStoreData(STORES.GUESTS, valid).catch(console.error);
       }
       if (eventsJson.success && Array.isArray(eventsJson.events)) {
-        const valid = eventsJson.events.filter((e: any) => e.id);
+        const valid = ensureUniqueIds<ConferenceBooking>(eventsJson.events);
         setConferenceBookings(valid);
         replaceStoreData(STORES.EVENTS, valid).catch(console.error);
       }
       if (expensesJson.success && Array.isArray(expensesJson.expenses)) {
-        const valid = expensesJson.expenses.filter((e: any) => e.id);
+        const valid = ensureUniqueIds<Expense>(expensesJson.expenses);
         setExpenses(valid);
         replaceStoreData(STORES.EXPENSES, valid).catch(console.error);
       }
       if (otherRevJson.success && Array.isArray(otherRevJson.otherRevenues)) {
-        const valid = otherRevJson.otherRevenues.filter((r: any) => r.id);
+        const valid = ensureUniqueIds<OtherRevenue>(otherRevJson.otherRevenues);
         setOtherRevenues(valid);
         replaceStoreData(STORES.OTHER_REVENUES, valid).catch(console.error);
       }
@@ -519,34 +556,36 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         replaceStoreData(STORES.SALES_HISTORY, historyJson.entries).catch(console.error);
       }
       if (saunaJson.success && Array.isArray(saunaJson.bookings)) {
-        const valid = saunaJson.bookings.filter((b: any) => b.id);
+        const valid = ensureUniqueIds<SaunaBooking>(saunaJson.bookings);
         setSaunaBookings(valid);
         replaceStoreData(STORES.SAUNA, valid).catch(console.error);
       }
       if (advancesJson.success && Array.isArray(advancesJson.advances)) {
-        const valid = advancesJson.advances.filter((a: any) => a.id);
+        const valid = ensureUniqueIds<CustomerAdvance>(advancesJson.advances);
         setCustomerAdvances(valid);
         replaceStoreData(STORES.ADVANCES, valid).catch(console.error);
       }
     } catch (e) {
       console.warn("Could not fetch server data (offline fallback active):", e);
     } finally {
+      lastLoadAtRef.current = Date.now();
+      loadInFlightRef.current = false;
       setDataLoading(false);
     }
   }, []);
 
-  // Fetch when user is logged in
+  // Fetch when user is logged in and Firebase session is ready
   useEffect(() => {
-    if (currentUser) {
+    if (currentUser && firebaseUser) {
       loadAllFromServer();
     }
-  }, [currentUser, loadAllFromServer]);
+  }, [currentUser, firebaseUser, loadAllFromServer]);
 
   // Hook syncEngine onSyncComplete to reload server data whenever Wi-Fi reconnects and syncs
   useEffect(() => {
     const unsub = syncEngine.onSyncComplete(async () => {
       console.log("[Sync] Wi-Fi synchronization completed. Refreshing server data...");
-      await loadAllFromServer();
+      await loadAllFromServer(true);
     });
     return unsub;
   }, [loadAllFromServer]);
@@ -562,6 +601,17 @@ export function HotelProvider({ children }: { children: ReactNode }) {
 
       let role: UserRole | undefined = staffUsers.find((u) => u.email.toLowerCase() === lowerEmail)?.role;
       let displayName: string | undefined = staffUsers.find((u) => u.email.toLowerCase() === lowerEmail)?.displayName;
+
+      if (!role) {
+        try {
+          const tokenRes = await fbUser.getIdTokenResult();
+          const claimRole = tokenRes.claims?.role as UserRole | undefined;
+          if (claimRole) {
+            role = claimRole;
+            displayName = displayName || fbUser.displayName || undefined;
+          }
+        } catch (_) {}
+      }
 
       if (!role) {
         const roster = STAFF_ROSTER[lowerEmail];
@@ -594,7 +644,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         err?.message?.includes("network");
 
       if (isOfflineErr) {
-        // Offline Authentication Fallback: check demo accounts or cached staff
+        // Offline Authentication Fallback: verify demo password or match already-cached session
         const matchedDemo = DEMO_ACCOUNTS.find(
           (d) => d.email.toLowerCase() === lowerEmail && d.password === password
         );
@@ -611,17 +661,10 @@ export function HotelProvider({ children }: { children: ReactNode }) {
           return fallbackUser;
         }
 
-        const matchedStaff = staffUsers.find((u) => u.email.toLowerCase() === lowerEmail);
-        if (matchedStaff) {
-          const fallbackUser: AuthUser = {
-            email: matchedStaff.email,
-            role: matchedStaff.role,
-            uid: matchedStaff.uid,
-            displayName: matchedStaff.displayName,
-          };
-          setCurrentUser(fallbackUser);
-          await setMetadata("cachedAuthUser", fallbackUser);
-          return fallbackUser;
+        const cachedAuth = await getMetadata<AuthUser>("cachedAuthUser").catch(() => null);
+        if (cachedAuth && cachedAuth.email.toLowerCase() === lowerEmail) {
+          setCurrentUser(cachedAuth);
+          return cachedAuth;
         }
       }
 
@@ -640,7 +683,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
 
   const changePassword = async (currentPassword: string, newPassword: string) => {
     if (!currentUser?.email) throw new Error("Not authenticated.");
-    const res = await fetch("/api/auth/change-password", {
+    const res = await authFetch("/api/auth/change-password", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -659,7 +702,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
     if (currentUser?.role !== "admin" && currentUser?.role !== "manager") {
       throw new Error("Only Admin or Manager can perform password reset overrides.");
     }
-    const res = await fetch("/api/admin/change-password", {
+    const res = await authFetch("/api/admin/change-password", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ targetEmail, newPassword }),
@@ -679,7 +722,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
     if (currentUser?.role !== "admin") {
       throw new Error("Only Administrators can register new staff accounts.");
     }
-    const res = await fetch("/api/admin/users", {
+    const res = await authFetch("/api/admin/users", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
@@ -699,7 +742,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
     const params = new URLSearchParams();
     if (uid) params.set("uid", uid);
     if (email) params.set("email", email);
-    const res = await fetch(`/api/admin/users?${params.toString()}`, {
+    const res = await authFetch(`/api/admin/users?${params.toString()}`, {
       method: "DELETE",
     });
     const data = await res.json();
@@ -737,10 +780,13 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         r.id === (bookingData as any).roomId ||
         r.id === (bookingData as any).roomAssigned
     );
+    const categoryPrice = getCategoryPriceStatus(bookingData.roomType, roomsData).price;
     const pricePerNight =
       bookingData.price !== undefined && bookingData.price > 0
         ? bookingData.price
-        : registeredRoom?.price ?? ROOM_PRICES[bookingData.roomType] ?? 0;
+        : registeredRoom?.price && registeredRoom.price > 0
+        ? registeredRoom.price
+        : categoryPrice ?? 0;
     const roomsCount = bookingData.numberOfRooms || 1;
     const discount = bookingData.discount || 0;
     const calculatedRevenue = Math.max(0, days * pricePerNight * roomsCount - discount);
@@ -753,13 +799,19 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         : 0;
     const advanceDate = bookingData.advanceDate || bookingData.checkIn || new Date().toISOString().split("T")[0];
 
+    const existingIds = new Set(bookings.map((b) => b.id));
+    let generatedId = `HH-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}${Math.floor(Math.random() * 100).toString().padStart(2, "0")}`;
+    while (existingIds.has(generatedId)) {
+      generatedId = `HH-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}${Math.floor(Math.random() * 1000).toString().padStart(3, "0")}`;
+    }
+
     const newBooking: Booking = {
       ...bookingData,
       numberOfRooms: roomsCount,
       price: pricePerNight,
       days,
       discount,
-      id: `HH-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`,
+      id: generatedId,
       status: bookingData.status || "Pending",
       amount,
       advancePaid,
@@ -785,26 +837,18 @@ export function HotelProvider({ children }: { children: ReactNode }) {
   };
 
   const updateBooking = (id: string, updates: Partial<Booking>) => {
-    let updatedBooking: Booking | null = null;
-    setBookings((prev) =>
-      prev.map((b) => {
-        if (b.id === id) {
-          updatedBooking = { ...b, ...updates };
-          return updatedBooking;
-        }
-        return b;
-      })
-    );
+    const existing = bookings.find((b) => b.id === id);
+    if (!existing) return;
+    const updatedBooking: Booking = { ...existing, ...updates };
+    setBookings((prev) => prev.map((b) => (b.id === id ? updatedBooking : b)));
 
-    if (updatedBooking) {
-      putItemToStore(STORES.BOOKINGS, updatedBooking).catch(console.error);
-      syncEngine.queueMutation(
-        "/api/bookings",
-        "PUT",
-        { id, ...updates },
-        `Update booking ${id}`
-      ).catch(console.error);
-    }
+    putItemToStore(STORES.BOOKINGS, updatedBooking).catch(console.error);
+    syncEngine.queueMutation(
+      "/api/bookings",
+      "PUT",
+      { id, ...updates },
+      `Update booking ${id}`
+    ).catch(console.error);
   };
 
   const addConferenceBooking = async (
@@ -831,26 +875,18 @@ export function HotelProvider({ children }: { children: ReactNode }) {
   };
 
   const updateConferenceBooking = async (id: string, updates: Partial<ConferenceBooking>) => {
-    let updated: ConferenceBooking | null = null;
-    setConferenceBookings((prev) =>
-      prev.map((c) => {
-        if (c.id === id) {
-          updated = { ...c, ...updates };
-          return updated;
-        }
-        return c;
-      })
-    );
+    const existing = conferenceBookings.find((c) => c.id === id);
+    if (!existing) return;
+    const updated: ConferenceBooking = { ...existing, ...updates };
+    setConferenceBookings((prev) => prev.map((c) => (c.id === id ? updated : c)));
 
-    if (updated) {
-      await putItemToStore(STORES.EVENTS, updated);
-      syncEngine.queueMutation(
-        "/api/events",
-        "PUT",
-        { id, ...updates },
-        `Update conference ${id}`
-      ).catch(console.error);
-    }
+    await putItemToStore(STORES.EVENTS, updated);
+    syncEngine.queueMutation(
+      "/api/events",
+      "PUT",
+      { id, ...updates },
+      `Update conference ${id}`
+    ).catch(console.error);
   };
 
   const deleteConferenceBooking = async (id: string) => {
@@ -970,7 +1006,11 @@ export function HotelProvider({ children }: { children: ReactNode }) {
   };
 
   const updateRoomStatus = (roomId: string, status: RoomStatus) => {
+    const existing = roomsData.find((r) => r.id === roomId);
     setRoomsData((prev) => prev.map((r) => (r.id === roomId ? { ...r, status } : r)));
+    if (existing) {
+      putItemToStore(STORES.ROOMS, { ...existing, status }).catch(console.error);
+    }
     syncEngine.queueMutation(
       `/api/rooms/${roomId}`,
       "PUT",
@@ -991,25 +1031,17 @@ export function HotelProvider({ children }: { children: ReactNode }) {
   };
 
   const editRoom = async (roomId: string, updates: Partial<RoomRecord>) => {
-    let updated: RoomRecord | null = null;
-    setRoomsData((prev) =>
-      prev.map((r) => {
-        if (r.id === roomId) {
-          updated = { ...r, ...updates };
-          return updated;
-        }
-        return r;
-      })
-    );
-    if (updated) {
-      await putItemToStore(STORES.ROOMS, updated);
-      syncEngine.queueMutation(
-        `/api/rooms/${roomId}`,
-        "PUT",
-        updates,
-        `Edit Room ${roomId}`
-      ).catch(console.error);
-    }
+    const existing = roomsData.find((r) => r.id === roomId);
+    if (!existing) return;
+    const updated: RoomRecord = { ...existing, ...updates };
+    setRoomsData((prev) => prev.map((r) => (r.id === roomId ? updated : r)));
+    await putItemToStore(STORES.ROOMS, updated);
+    syncEngine.queueMutation(
+      `/api/rooms/${roomId}`,
+      "PUT",
+      updates,
+      `Edit Room ${roomId}`
+    ).catch(console.error);
   };
 
   const deleteRoom = async (roomId: string) => {
@@ -1024,11 +1056,13 @@ export function HotelProvider({ children }: { children: ReactNode }) {
   };
 
   const updateCategoryPrice = async (categoryName: string, newPrice: number) => {
-    const targetPrice = Number(newPrice) || 0;
-    const catLower = categoryName.toLowerCase();
+    const targetPrice = Math.max(0, Number(newPrice) || 0);
+    const cat = findCategoryExact(categoryName);
+    const catLower = categoryName.toLowerCase().trim();
     const matchingRooms = roomsData.filter((r) => {
-      const rLower = (r.type || "").toLowerCase();
-      return rLower === catLower || rLower.includes(catLower) || catLower.includes(rLower);
+      if (cat) return roomMatchesCategory(r.type, cat);
+      const rLower = (r.type || "").toLowerCase().trim();
+      return rLower === catLower;
     });
 
     if (matchingRooms.length > 0) {
@@ -1036,12 +1070,17 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         await editRoom(room.id, { price: targetPrice });
       }
     } else {
+      const canonicalType = cat
+        ? cat.name === "Executive Suite"
+          ? "Executive Suite"
+          : `${cat.name} Room`
+        : categoryName;
       const cleanPrefix =
-        categoryName.replace(/[^a-zA-Z0-9]/g, "").slice(0, 3).toUpperCase() || "CAT";
+        canonicalType.replace(/[^a-zA-Z0-9]/g, "").slice(0, 3).toUpperCase() || "CAT";
       const newRoomId = `${cleanPrefix}-${Date.now().toString().slice(-3)}`;
       await addRoom({
         id: newRoomId,
-        type: categoryName,
+        type: canonicalType,
         status: "Available",
         housekeeper: "Front Desk",
         price: targetPrice,
@@ -1082,26 +1121,18 @@ export function HotelProvider({ children }: { children: ReactNode }) {
   };
 
   const updateSaunaBooking = async (id: string, updates: Partial<SaunaBooking>) => {
-    let updated: SaunaBooking | null = null;
-    setSaunaBookings((prev) =>
-      prev.map((s) => {
-        if (s.id === id) {
-          updated = { ...s, ...updates };
-          return updated;
-        }
-        return s;
-      })
-    );
+    const existing = saunaBookings.find((s) => s.id === id);
+    if (!existing) return;
+    const updated: SaunaBooking = { ...existing, ...updates };
+    setSaunaBookings((prev) => prev.map((s) => (s.id === id ? updated : s)));
 
-    if (updated) {
-      await putItemToStore(STORES.SAUNA, updated);
-      syncEngine.queueMutation(
-        "/api/sauna",
-        "PUT",
-        { id, ...updates },
-        `Update sauna booking ${id}`
-      ).catch(console.error);
-    }
+    await putItemToStore(STORES.SAUNA, updated);
+    syncEngine.queueMutation(
+      "/api/sauna",
+      "PUT",
+      { id, ...updates },
+      `Update sauna booking ${id}`
+    ).catch(console.error);
   };
 
   const deleteSaunaBooking = async (id: string) => {
@@ -1183,6 +1214,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         firebaseUser,
         authLoading,
         dataLoading,
+        refreshData: () => loadAllFromServer(true),
         login,
         logout,
         changePassword,
@@ -1203,6 +1235,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         addInHouseGuest,
         checkOutGuest,
         roomsData,
+        roomsLoaded,
         updateRoomStatus,
         addRoom,
         editRoom,

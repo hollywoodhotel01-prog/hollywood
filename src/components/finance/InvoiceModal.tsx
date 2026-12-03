@@ -211,9 +211,11 @@ export default function InvoiceModal({
     if (!booking) return;
 
     setOrderId(booking.id);
+    setCurrency("RWF");
     setCustomerName(booking.guestName);
+    setCustomerPhone(booking.phone || "");
     setCustomerEmail(`${booking.guestName.toLowerCase().replace(/\s+/g, ".")}@example.com`);
-    setCustomerId(`CUST-${booking.id.replace("MH-2026-", "")}`);
+    setCustomerId(`CUST-${booking.id.replace(/^(MH|HH)-\d{4}-/, "")}`);
 
     const d1 = new Date(booking.checkIn);
     const d2 = new Date(booking.checkOut);
@@ -222,13 +224,10 @@ export default function InvoiceModal({
       Math.round((d2.getTime() - d1.getTime()) / (1000 * 3600 * 24))
     );
 
-    const prices: Record<string, number> = {
-      "Standard Room": 80,
-      "Deluxe Room": 120,
-      "Executive Room": 150,
-      "Suite": 300,
-    };
-    const unitPrice = prices[booking.roomType] || Math.round(booking.amount / nights);
+    const unitPrice =
+      booking.price && booking.price > 0
+        ? booking.price
+        : Math.round(booking.amount / nights);
 
     setItems([
       {
@@ -345,8 +344,8 @@ export default function InvoiceModal({
                   <option value="" disabled>
                     -- Select Reservation --
                   </option>
-                  {bookings.map((b) => (
-                    <option key={b.id} value={b.id}>
+                  {bookings.map((b, idx) => (
+                    <option key={`${b.id}-${idx}`} value={b.id}>
                       {b.id} - {b.guestName} ({b.roomType})
                     </option>
                   ))}
@@ -365,7 +364,7 @@ export default function InvoiceModal({
                   onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
                   className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 text-sm font-bold text-black focus:outline-none focus:border-gold"
                 >
-                  <option value="USD">USD (RWF)</option>
+                  <option value="USD">USD ($)</option>
                   <option value="RWF">RWF (Rwanda Francs)</option>
                   <option value="EUR">EUR (€)</option>
                   <option value="UGX">UGX (Uganda Shillings)</option>
@@ -561,7 +560,7 @@ export default function InvoiceModal({
                             </option>
                             {HOTEL_SERVICE_PRESETS.map((p) => (
                               <option key={p.id} value={p.id}>
-                                {p.name} (RWF {p.unit_price})
+                                {p.name} (${p.unit_price})
                               </option>
                             ))}
                           </select>

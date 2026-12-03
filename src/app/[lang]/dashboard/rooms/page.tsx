@@ -1,18 +1,18 @@
 "use client";
 
 import { motion, AnimatePresence } from "framer-motion";
-import { BedDouble, CheckCircle, AlertCircle, Filter, Search, Calendar, Plus, Pencil, Trash2, X, LayoutGrid, List } from "lucide-react";
-import { useHotel } from "@/context/HotelContext";
-import { RoomRecord, RoomStatus } from "@/context/HotelContext";
+import { BedDouble, CheckCircle, AlertCircle, Filter, Search, Calendar, Plus, Pencil, Trash2, X, LayoutGrid, List, DollarSign, Edit2 } from "lucide-react";
+import { useHotel, RoomRecord, RoomStatus } from "@/context/HotelContext";
+import { ROOM_CATEGORIES, getCategoryPriceStatus, RoomCategory } from "@/lib/roomCategories";
 import { useState } from "react";
 
 const ROOM_TYPES = ["Standard Room", "Superior Room", "Deluxe Room", "Executive Suite", "Hollywood Suite", "Presidential Suite"];
 const STATUSES: RoomStatus[] = ["Available", "Occupied", "Booked", "Maintenance"];
 
-const emptyForm = { id: "", type: "Standard Room", status: "Available" as RoomStatus, housekeeper: "", price: 50000 };
+const emptyForm = { id: "", type: "Standard Room", status: "Available" as RoomStatus, housekeeper: "", price: 0 };
 
 export default function RoomsManagementPage() {
-  const { roomsData, updateRoomStatus, addRoom, editRoom, deleteRoom, dataLoading } = useHotel();
+  const { roomsData, updateRoomStatus, addRoom, editRoom, deleteRoom, updateCategoryPrice, dataLoading } = useHotel();
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
@@ -22,9 +22,20 @@ export default function RoomsManagementPage() {
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
 
+  // Category Rate Modal State
+  const [rateModalCat, setRateModalCat] = useState<RoomCategory | null>(null);
+  const [rateInput, setRateInput] = useState<string>("0");
+  const [rateSaving, setRateSaving] = useState(false);
+
+  const unfixedRoomsCount = roomsData.filter(r => !r.price || r.price <= 0).length;
+
   const filtered = roomsData.filter(r =>
     (r.id?.includes(searchTerm) || r.type?.toLowerCase().includes(searchTerm.toLowerCase()) || r.status?.toLowerCase().includes(searchTerm.toLowerCase())) &&
-    (statusFilter ? r.status === statusFilter : true)
+    (statusFilter === "__UNFIXED__"
+      ? (!r.price || r.price <= 0)
+      : statusFilter
+      ? r.status === statusFilter
+      : true)
   );
 
   const available = roomsData.filter(r => r.status === "Available").length;
@@ -37,7 +48,11 @@ export default function RoomsManagementPage() {
     updateRoomStatus(roomId, next);
   };
 
-  const openAdd = () => { setForm({ ...emptyForm, price: 0 }); setModal("add"); };
+  const openAdd = () => {
+    const defaultCatPrice = getCategoryPriceStatus(emptyForm.type, roomsData).price ?? 0;
+    setForm({ ...emptyForm, price: defaultCatPrice });
+    setModal("add");
+  };
   const openEdit = (room: RoomRecord) => {
     setEditTarget(room);
     setForm({
@@ -51,6 +66,24 @@ export default function RoomsManagementPage() {
   };
   const openDelete = (room: RoomRecord) => { setDeleteTarget(room); setModal("delete"); };
   const closeModal = () => { setModal(null); setEditTarget(null); setDeleteTarget(null); };
+
+  const openCategoryRateModal = (cat: RoomCategory) => {
+    const st = getCategoryPriceStatus(cat.id, roomsData);
+    setRateModalCat(cat);
+    setRateInput(String(st.price ?? cat.defaultPrice));
+  };
+
+  const handleSaveCategoryRate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rateModalCat) return;
+    setRateSaving(true);
+    try {
+      await updateCategoryPrice(rateModalCat.name, Math.max(0, parseFloat(rateInput) || 0));
+      setRateModalCat(null);
+    } finally {
+      setRateSaving(false);
+    }
+  };
 
   const handleSaveAdd = async () => {
     if (!form.id || !form.housekeeper) return;
@@ -104,7 +137,7 @@ export default function RoomsManagementPage() {
         </button>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-6 mb-12">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 sm:gap-6 mb-10">
         {[
           { label: "Total Rooms", value: roomsData.length, color: "hover:border-gold", filterValue: null },
           { label: "Available", value: available, color: "hover:border-green-400", valColor: "text-green-500", filterValue: "Available" },
@@ -116,6 +149,101 @@ export default function RoomsManagementPage() {
             {dataLoading ? <div className="h-10 w-16 bg-gray-200 animate-pulse rounded-xl" /> : <p className={`text-4xl font-black ${s.valColor ?? "text-black"}`}>{s.value}</p>}
           </div>
         ))}
+        <div
+          onClick={() => setStatusFilter(statusFilter === "__UNFIXED__" ? null : "__UNFIXED__")}
+          className={`bg-white p-6 rounded-3xl border-2 shadow-[0_10px_30px_rgba(0,0,0,0.03)] cursor-pointer transition-all hover:scale-105 ${
+            statusFilter === "__UNFIXED__"
+              ? "border-amber-500 ring-4 ring-amber-200"
+              : unfixedRoomsCount > 0
+              ? "border-amber-200 hover:border-amber-400"
+              : "border-gray-100 hover:border-emerald-300"
+          }`}
+        >
+          <p className="text-sm text-gray-500 font-bold uppercase tracking-widest mb-2">Unfixed Prices</p>
+          {dataLoading ? (
+            <div className="h-10 w-16 bg-gray-200 animate-pulse rounded-xl" />
+          ) : (
+            <p className={`text-4xl font-black ${unfixedRoomsCount > 0 ? "text-amber-600" : "text-emerald-600"}`}>
+              {unfixedRoomsCount}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Room Category Rates (Dashboard Pricing Control) */}
+      <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-[0_20px_50px_rgba(0,0,0,0.05)] p-6 mb-10">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-gray-100">
+          <div>
+            <div className="flex items-center gap-2">
+              <DollarSign size={20} className="text-gold" />
+              <h2 className="text-xl font-black text-black">Room Category Rates (Dashboard Pricing Control)</h2>
+            </div>
+            <p className="text-xs text-gray-500 font-medium mt-1">
+              Fix and synchronize nightly rates for every room category across the dashboard, Homepage, and Checkout.
+            </p>
+          </div>
+          <span className="text-[10px] font-black uppercase tracking-wider bg-gold/15 text-black px-3 py-1.5 rounded-xl border border-gold/30 self-start sm:self-auto">
+            Live Dashboard Sync
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {ROOM_CATEGORIES.map((cat) => {
+            const st = getCategoryPriceStatus(cat.id, roomsData);
+            return (
+              <div
+                key={cat.id}
+                className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
+                  !st.isFixed
+                    ? "border-amber-200 bg-amber-50/40 hover:border-amber-400"
+                    : st.hasMismatch
+                    ? "border-orange-200 bg-orange-50/30 hover:border-gold"
+                    : "border-gray-100 bg-gray-50/50 hover:border-gold hover:bg-white"
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest truncate">
+                      {st.matchingRooms.length} room{st.matchingRooms.length === 1 ? "" : "s"}
+                    </span>
+                    {!st.isFixed ? (
+                      <span className="text-[11px] font-black text-amber-800 bg-amber-100 px-2 py-0.5 rounded border border-amber-300">
+                        Not Fixed
+                      </span>
+                    ) : st.hasMismatch ? (
+                      <span className="text-[11px] font-black text-orange-800 bg-orange-100 px-2 py-0.5 rounded border border-orange-300">
+                        Needs Sync
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-black text-green-700 bg-green-50 px-2 py-0.5 rounded border border-green-200">
+                        Fixed
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="font-heading font-black text-lg text-black mb-1">{cat.name}</h3>
+                  {st.isFixed && st.price !== null ? (
+                    <p className="text-2xl font-black text-black mb-4">
+                      RWF {st.price.toLocaleString()}
+                      <span className="text-xs font-medium text-gray-500"> / night</span>
+                    </p>
+                  ) : (
+                    <p className="text-lg font-black text-amber-700 mb-4">
+                      Price Not Fixed
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => openCategoryRateModal(cat)}
+                  className="w-full py-2.5 px-4 bg-black hover:bg-gold hover:text-black text-white text-xs font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Edit2 size={13} /> Set Price Rate
+                </button>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-[0_20px_50px_rgba(0,0,0,0.05)] overflow-hidden">
@@ -173,9 +301,20 @@ export default function RoomsManagementPage() {
               >
                 {/* Price on top of card */}
                 <div className="flex items-center justify-between gap-2 mb-3">
-                  <span className="px-3 py-1.5 bg-black text-white text-xs font-black rounded-xl tracking-wide shadow-sm">
-                    RWF {(room.price ?? 0).toLocaleString()} <span className="text-[10px] text-gray-400 font-bold">/ night</span>
-                  </span>
+                  {room.price && room.price > 0 ? (
+                    <span className="px-3 py-1.5 bg-black text-white text-xs font-black rounded-xl tracking-wide shadow-sm">
+                      RWF {room.price.toLocaleString()} <span className="text-[10px] text-gray-400 font-bold">/ night</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => openEdit(room)}
+                      className="px-3 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-black rounded-xl tracking-wide shadow-xs transition-colors cursor-pointer"
+                      title="Click to fix this room's nightly rate"
+                    >
+                      Price Not Fixed
+                    </button>
+                  )}
                   <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold uppercase tracking-wider border ${
                     room.status === "Available" ? "bg-green-50 text-green-700 border-green-200" :
                     room.status === "Occupied" ? "bg-blue-50 text-blue-700 border-blue-200" :
@@ -250,7 +389,17 @@ export default function RoomsManagementPage() {
                       </div>
                     </td>
                     <td className="px-8 py-5 font-black text-black">
-                      RWF {(room.price ?? 0).toLocaleString()}
+                      {room.price && room.price > 0 ? (
+                        <span>RWF {room.price.toLocaleString()}</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openEdit(room)}
+                          className="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded-lg text-xs font-black transition-colors cursor-pointer"
+                        >
+                          Price Not Fixed
+                        </button>
+                      )}
                     </td>
                     <td className="px-8 py-5">
                       <span className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider border ${
@@ -311,14 +460,40 @@ export default function RoomsManagementPage() {
                   <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Room Type</label>
                   <select
                     value={form.type}
-                    onChange={e => setForm({ ...form, type: e.target.value })}
+                    onChange={e => {
+                      const nextType = e.target.value;
+                      const catPrice = getCategoryPriceStatus(nextType, roomsData).price;
+                      setForm({
+                        ...form,
+                        type: nextType,
+                        price: modal === "add" ? (catPrice ?? 0) : form.price,
+                      });
+                    }}
                     className={`${inputClass} appearance-none`}
                   >
-                    {ROOM_TYPES.map(t => <option key={t}>{t}</option>)}
+                    {Array.from(new Set([...ROOM_TYPES, form.type].filter(Boolean))).map(t => (
+                      <option key={t}>{t}</option>
+                    ))}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Price / Night (RWF)</label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-bold text-gray-600 uppercase tracking-wider">
+                      Price / Night (RWF) <span className="text-[10px] font-medium text-gray-400 normal-case">(0 = Price Not Fixed)</span>
+                    </label>
+                    {(() => {
+                      const catRate = getCategoryPriceStatus(form.type, roomsData).price;
+                      return catRate && catRate > 0 && form.price !== catRate ? (
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, price: catRate })}
+                          className="text-[11px] font-bold text-amber-700 hover:underline cursor-pointer"
+                        >
+                          Use Category Rate (RWF {catRate.toLocaleString()})
+                        </button>
+                      ) : null;
+                    })()}
+                  </div>
                   <input
                     type="number"
                     min="0"
@@ -349,6 +524,76 @@ export default function RoomsManagementPage() {
                   {saving ? <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" /> : (modal === "add" ? "Add Room" : "Save Changes")}
                 </button>
               </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Category Rate Modal */}
+      <AnimatePresence>
+        {rateModalCat && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-3xl p-6 md:p-8 w-full max-w-md shadow-2xl border-2 border-gray-100"
+            >
+              <div className="flex items-center justify-between pb-4 mb-4 border-b border-gray-100">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 bg-gold/20 rounded-xl text-black">
+                    <DollarSign size={20} />
+                  </div>
+                  <div>
+                    <h3 className="font-heading font-black text-xl text-black">Set Category Rate</h3>
+                    <p className="text-xs text-gray-500 font-bold">{rateModalCat.name}</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setRateModalCat(null)}
+                  className="p-2 text-gray-400 hover:text-black rounded-xl hover:bg-gray-100"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveCategoryRate} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-2">
+                    Price per Night (RWF)
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min="0"
+                    step="1000"
+                    value={rateInput}
+                    onChange={(e) => setRateInput(e.target.value)}
+                    className={inputClass}
+                    placeholder="e.g. 80000"
+                  />
+                  <p className="text-[11px] text-gray-500 mt-1.5 font-medium">
+                    Updates all {rateModalCat.name} rooms in Google Sheets and syncs immediately to Homepage &amp; Checkout. Set 0 to mark price as Not Fixed.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-3 pt-3 border-t border-gray-100">
+                  <button
+                    type="button"
+                    onClick={() => setRateModalCat(null)}
+                    className="w-1/3 py-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-black font-bold text-sm"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={rateSaving}
+                    className="w-2/3 py-3 rounded-xl bg-gold hover:bg-gold-light text-black font-black text-sm uppercase tracking-wider shadow-md disabled:opacity-50"
+                  >
+                    {rateSaving ? "Saving..." : "Save & Synchronize"}
+                  </button>
+                </div>
+              </form>
             </motion.div>
           </div>
         )}

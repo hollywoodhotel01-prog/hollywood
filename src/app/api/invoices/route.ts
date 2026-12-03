@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server';
 import { getSheet } from '@/lib/googleSheets';
+import { requireStaff } from '@/lib/apiAuth';
 
-export async function GET() {
+export async function GET(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const sheet = await getSheet('Invoices');
     const rows = await sheet.getRows();
@@ -48,8 +52,14 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await req.json();
+    if (!body.id || !body.invoice_number) {
+      return NextResponse.json({ success: false, error: 'Invoice ID and invoice_number are required' }, { status: 400 });
+    }
     const sheet = await getSheet('Invoices');
     await sheet.addRow({
       ID: body.id,
@@ -78,6 +88,9 @@ export async function POST(req: Request) {
 }
 
 export async function PUT(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await req.json();
     const sheet = await getSheet('Invoices');
@@ -115,6 +128,9 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const url = new URL(req.url);
     const id = url.searchParams.get('id');

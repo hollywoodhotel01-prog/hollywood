@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 
 let docCache = null;
+let docPromise = null;
 
 function loadEnvFallback() {
   if (!process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || !process.env.GOOGLE_PRIVATE_KEY || !process.env.GOOGLE_SHEET_ID) {
@@ -21,40 +22,63 @@ function loadEnvFallback() {
 }
 
 /**
- * Get authenticated GoogleSpreadsheet instance with caching.
+ * Get authenticated GoogleSpreadsheet instance with caching & in-flight deduplication.
  */
 export async function getDoc() {
   if (docCache) return docCache;
+  if (docPromise) return docPromise;
 
-  loadEnvFallback();
+  docPromise = (async () => {
+    loadEnvFallback();
 
-  let email = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL;
-  let privateKey = process.env.GOOGLE_PRIVATE_KEY;
-  const sheetId = process.env.GOOGLE_SHEET_ID;
+    let email = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL;
+    let privateKey = process.env.GOOGLE_PRIVATE_KEY;
+    const sheetId = process.env.GOOGLE_SHEET_ID;
 
-  if (!email || !privateKey || !sheetId) {
-    throw new Error(
-      'Missing Google Sheets configuration. Ensure GOOGLE_SERVICE_ACCOUNT_EMAIL, GOOGLE_PRIVATE_KEY, and GOOGLE_SHEET_ID are set in .env.local'
-    );
-  }
-
-  if (privateKey) {
-    // Strip surrounding quotes if present from env string
-    if ((privateKey.startsWith('"') && privateKey.endsWith('"')) || (privateKey.startsWith("'") && privateKey.endsWith("'"))) {
-      privateKey = privateKey.slice(1, -1);
+    if (!email || !privateKey || !sheetId) {
+      throw new Error(
+        'Missing Google Sheets configuration. Ensure GOOGLE_SERVICE_ACCOUNT_EMAIL, GOOGLE_PRIVATE_KEY, and GOOGLE_SHEET_ID are set in .env.local'
+      );
     }
+
+    if (privateKey) {
+      // Strip surrounding quotes if present from env string
+      if ((privateKey.startsWith('"') && privateKey.endsWith('"')) || (privateKey.startsWith("'") && privateKey.endsWith("'"))) {
+        privateKey = privateKey.slice(1, -1);
+      }
+    }
+
+    const serviceAccountAuth = new JWT({
+      email,
+      key: privateKey.replace(/\\n/g, '\n'),
+      scopes: ['https://www.googleapis.com/auth/spreadsheets'],
+    });
+
+    const doc = new GoogleSpreadsheet(sheetId, serviceAccountAuth);
+    let lastErr;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await doc.loadInfo();
+        docCache = doc;
+        return doc;
+      } catch (err) {
+        lastErr = err;
+        const msg = String(err?.message || '');
+        if ((msg.includes('429') || msg.includes('Quota') || msg.includes('503')) && attempt < 2) {
+          await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastErr;
+  })();
+
+  try {
+    return await docPromise;
+  } finally {
+    docPromise = null;
   }
-
-  const serviceAccountAuth = new JWT({
-    email,
-    key: privateKey.replace(/\\n/g, '\n'),
-    scopes: ['https://www.googleapis.com/auth/spreadsheets'],
-  });
-
-  const doc = new GoogleSpreadsheet(sheetId, serviceAccountAuth);
-  await doc.loadInfo();
-  docCache = doc;
-  return doc;
 }
 
 // Canonical sheet names used across the project
@@ -71,6 +95,7 @@ export const CANONICAL_SHEETS = [
   'SalesDetail',
   'CategorySales',
   'SaunaBookings',
+  'CustomerAdvances',
 ];
 
 // Fallback aliases for backward compatibility

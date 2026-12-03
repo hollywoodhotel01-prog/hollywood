@@ -190,14 +190,11 @@ export async function createStaffUser({
   const auth = getAdminAuth();
   let userRecord;
   try {
-    userRecord = await auth.getUserByEmail(normalizedEmail);
-    // If user already existed in Auth, update password & display name
-    await auth.updateUser(userRecord.uid, {
-      password,
-      displayName: displayName || normalizedEmail.split("@")[0],
-    });
-  } catch (err: any) {
-    if (err.code === "auth/user-not-found") {
+    await auth.getUserByEmail(normalizedEmail);
+    throw new Error(`An account with email "${normalizedEmail}" already exists in Firebase Auth.`);
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code;
+    if (code === "auth/user-not-found") {
       userRecord = await auth.createUser({
         email: normalizedEmail,
         password,

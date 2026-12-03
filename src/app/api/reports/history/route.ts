@@ -1,8 +1,12 @@
 import { NextResponse } from 'next/server';
 import { getSheet } from '@/lib/googleSheets';
+import { requireStaff } from '@/lib/apiAuth';
 
 // GET /api/reports/history -> returns all daily report rows for history & monthly summary, plus full details and latest report
-export async function GET() {
+export async function GET(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const [dailyRows, categoryRows, detailRows] = await Promise.all([
       getSheet('DailyReports').then((s: any) => s.getRows()).catch(() => []),

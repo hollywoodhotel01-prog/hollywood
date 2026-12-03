@@ -3,9 +3,9 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { BedDouble, CheckCircle, Clock, AlertCircle, Users, Calendar, LogOut, ClipboardList, ImageIcon, X, BarChart3, TrendingUp, DollarSign, Flame, Sparkles, Plus, Edit2, ShieldCheck, Check, Phone } from "lucide-react";
-import { useHotel, ROOM_PRICES, SaunaBooking, DEFAULT_SAUNA_PRICE } from "@/context/HotelContext";
+import { useHotel, SaunaBooking, DEFAULT_SAUNA_PRICE, Booking } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
-import { ROOM_CATEGORIES, getCategoryPrice } from "@/lib/roomCategories";
+import { ROOM_CATEGORIES, getCategoryPrice, getCategoryPriceStatus } from "@/lib/roomCategories";
 
 const statusColor: Record<string, string> = {
   Available: "bg-green-50 text-green-700 border-green-200",
@@ -38,16 +38,23 @@ export default function ReceptionistDashboardPage() {
     updateSaunaBooking,
     deleteSaunaBooking,
     updateCategoryPrice,
+    editRoom,
   } = useHotel();
   const { dict } = useLanguage();
   const d = dict.dashboard as any;
 
   const [activeTab, setActiveTab] = useState<"frontdesk" | "sauna" | "reports">("frontdesk");
-  const [form, setForm] = useState({ fullName: "", idNumber: "", phone: "", nationality: "", roomAssigned: "", guestCount: "1", checkIn: "", checkOut: "", discount: "0", amountPaid: "", paymentMethod: "Cash" });
+  const [form, setForm] = useState({ fullName: "", idNumber: "", phone: "", nationality: "", roomAssigned: "", guestCount: "1", checkIn: "", checkOut: "", discount: "0", customRate: "", amountPaid: "", paymentMethod: "Cash" });
   const [formStatus, setFormStatus] = useState<"idle" | "submitting" | "success">("idle");
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const [roomPriceEdit, setRoomPriceEdit] = useState<string>("");
+  const [roomPriceSaving, setRoomPriceSaving] = useState(false);
   const [roomFilter, setRoomFilter] = useState<string | null>(null);
   const [insightsDate, setInsightsDate] = useState(new Date().toISOString().split("T")[0]);
+
+  // Pending Room Booking Fix Price Modal State
+  const [fixingRoomBooking, setFixingRoomBooking] = useState<Booking | null>(null);
+  const [roomFixForm, setRoomFixForm] = useState({ price: "", amount: "" });
 
   // Sauna Controller State
   const [fixingSauna, setFixingSauna] = useState<SaunaBooking | null>(null);
@@ -83,8 +90,8 @@ export default function ReceptionistDashboardPage() {
 
   const handleOpenRateModal = (cat: any) => {
     setSelectedCatForRate(cat);
-    const cur = getCategoryPrice(cat.id, roomsData);
-    setRateInput(String(cur));
+    const st = getCategoryPriceStatus(cat.id, roomsData);
+    setRateInput(String(st.price ?? cat.defaultPrice));
     setRateModalOpen(true);
   };
 
@@ -93,7 +100,7 @@ export default function ReceptionistDashboardPage() {
     if (!selectedCatForRate) return;
     setRateSaving(true);
     try {
-      await updateCategoryPrice(selectedCatForRate.name, parseFloat(rateInput) || 0);
+      await updateCategoryPrice(selectedCatForRate.name, Math.max(0, parseFloat(rateInput) || 0));
       setRateModalOpen(false);
     } catch (err) {
       console.error("Failed to update category rate:", err);
@@ -103,7 +110,13 @@ export default function ReceptionistDashboardPage() {
   };
 
   const selectedRoomForForm = roomsData.find(r => r.id === form.roomAssigned);
-  const currentFormRoomPrice = selectedRoomForForm ? (selectedRoomForForm.price || ROOM_PRICES[selectedRoomForForm.type] || 50000) : 50000;
+  const selectedRoomFixedPrice = selectedRoomForForm
+    ? (selectedRoomForForm.price && selectedRoomForForm.price > 0
+        ? selectedRoomForForm.price
+        : getCategoryPriceStatus(selectedRoomForForm.type, roomsData).price)
+    : null;
+  const effectiveRoomPrice = selectedRoomFixedPrice ?? (parseFloat(form.customRate) || 0);
+  const currentFormRoomPrice = effectiveRoomPrice;
   const currentFormDays = (() => {
     if (!form.checkIn || !form.checkOut) return 1;
     const d1 = new Date(form.checkIn);
@@ -149,20 +162,32 @@ export default function ReceptionistDashboardPage() {
     setTimeout(() => {
       const selectedRoom = roomsData.find(r => r.id === form.roomAssigned);
       if (selectedRoom) {
-        const roomPrice = selectedRoom.price || 0;
+        const roomPrice = currentFormRoomPrice;
         const days = currentFormDays;
         const discount = currentFormDiscount;
-        const amount = form.amountPaid !== "" ? (parseFloat(form.amountPaid) || 0) : currentFormCalculatedRevenue;
+        const totalStay = currentFormCalculatedRevenue;
+        const paidAmount = form.amountPaid !== "" ? (parseFloat(form.amountPaid) || 0) : totalStay;
+        const paymentStatus: "Full Paid" | "Partially Paid" | "Not Yet Paid" =
+          paidAmount >= totalStay && totalStay > 0
+            ? "Full Paid"
+            : paidAmount > 0
+            ? "Partially Paid"
+            : "Not Yet Paid";
+        const todayStr = new Date().toISOString().split("T")[0];
         const existingBooking = bookings.find(b => b.status === "Pending" && b.guestName.toLowerCase().trim() === form.fullName.toLowerCase().trim());
         
         if (existingBooking) {
           updateBooking(existingBooking.id, {
             status: "Confirmed",
-            amount,
+            amount: totalStay,
             price: roomPrice,
             days,
             discount,
             paymentMethod: form.paymentMethod,
+            paymentStatus,
+            advancePaid: paidAmount,
+            advanceDate: form.checkIn || todayStr,
+            phone: form.phone || existingBooking.phone,
             roomType: selectedRoom.type,
             checkIn: form.checkIn,
             checkOut: form.checkOut
@@ -170,20 +195,24 @@ export default function ReceptionistDashboardPage() {
         } else {
           addBooking({
             guestName: form.fullName,
+            phone: form.phone,
             roomType: selectedRoom.type,
             checkIn: form.checkIn,
             checkOut: form.checkOut,
             price: roomPrice,
             days,
             discount,
-            amount,
+            amount: totalStay,
             paymentMethod: form.paymentMethod,
+            paymentStatus,
+            advancePaid: paidAmount,
+            advanceDate: form.checkIn || todayStr,
             status: "Confirmed",
           });
         }
       }
       addInHouseGuest({ ...form, guestCount: parseInt(form.guestCount) || 1 });
-      setForm({ fullName: "", idNumber: "", phone: "", nationality: "", roomAssigned: "", guestCount: "1", checkIn: "", checkOut: "", discount: "0", amountPaid: "", paymentMethod: "Cash" });
+      setForm({ fullName: "", idNumber: "", phone: "", nationality: "", roomAssigned: "", guestCount: "1", checkIn: "", checkOut: "", discount: "0", customRate: "", amountPaid: "", paymentMethod: "Cash" });
       setFormStatus("success");
       setTimeout(() => setFormStatus("idle"), 3000);
     }, 1000);
@@ -196,12 +225,20 @@ export default function ReceptionistDashboardPage() {
   const actualOccupied = roomsData.filter(r => r.status === "Occupied").length;
   const actualBooked = roomsData.filter(r => r.status === "Booked").length;
 
-  const randomMock = (seed: number, base: number) => Math.floor(base + (seed % 10));
-  const dateSeed = parseInt(insightsDate.replace(/\D/g, "")) || 0;
-  
-  const displayAvailable = isToday ? actualAvailable : randomMock(dateSeed, 10);
-  const displayOccupied = isToday ? actualOccupied : randomMock(dateSeed + 5, 20);
-  const displayBooked = isToday ? actualBooked : randomMock(dateSeed + 3, 5);
+  // Compute real historical/future occupancy for non-today dates from bookings & in-house guests
+  const occupiedOnDate = inHouseGuests.filter(
+    (g) => g.checkIn <= insightsDate && g.checkOut >= insightsDate
+  ).length;
+  const bookedOnDate = bookings.filter(
+    (b) => b.status === "Confirmed" && b.checkIn <= insightsDate && b.checkOut > insightsDate
+  ).reduce((sum, b) => sum + (b.numberOfRooms || 1), 0);
+  const totalRoomsCount = roomsData.length;
+
+  const displayAvailable = isToday
+    ? actualAvailable
+    : Math.max(0, totalRoomsCount - occupiedOnDate - bookedOnDate);
+  const displayOccupied = isToday ? actualOccupied : occupiedOnDate;
+  const displayBooked = isToday ? actualBooked : bookedOnDate;
 
   // Sauna Controller Metrics
   const pendingSaunaCount = saunaBookings.filter(s => s.status === "Pending").length;
@@ -334,34 +371,56 @@ export default function ReceptionistDashboardPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {ROOM_CATEGORIES.map((cat) => {
-                const curPrice = getCategoryPrice(cat.id, roomsData);
+                const st = getCategoryPriceStatus(cat.id, roomsData);
                 return (
                   <div
                     key={cat.id}
-                    className="p-5 rounded-2xl border-2 border-gray-100 bg-gray-50/50 hover:border-gold hover:bg-white transition-all flex flex-col justify-between"
+                    className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
+                      !st.isFixed
+                        ? "border-amber-200 bg-amber-50/40 hover:border-amber-400"
+                        : st.hasMismatch
+                        ? "border-orange-200 bg-orange-50/30 hover:border-gold"
+                        : "border-gray-100 bg-gray-50/50 hover:border-gold hover:bg-white"
+                    }`}
                   >
                     <div>
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">
-                          {cat.badge}
+                          {st.matchingRooms.length} room{st.matchingRooms.length === 1 ? "" : "s"}
                         </span>
-                        <span className="text-xs font-bold text-green-700 bg-green-50 px-2 py-0.5 rounded border border-green-200">
-                          Active
-                        </span>
+                        {!st.isFixed ? (
+                          <span className="text-xs font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded border border-amber-300">
+                            Not Fixed
+                          </span>
+                        ) : st.hasMismatch ? (
+                          <span className="text-xs font-bold text-orange-800 bg-orange-100 px-2 py-0.5 rounded border border-orange-300">
+                            Needs Sync
+                          </span>
+                        ) : (
+                          <span className="text-xs font-bold text-green-700 bg-green-50 px-2 py-0.5 rounded border border-green-200">
+                            Fixed
+                          </span>
+                        )}
                       </div>
                       <h3 className="font-heading font-black text-lg text-black mb-1">
                         {cat.name}
                       </h3>
-                      <p className="text-2xl font-black text-black mb-4">
-                        RWF {curPrice.toLocaleString()}
-                        <span className="text-xs font-medium text-gray-500"> / night</span>
-                      </p>
+                      {st.isFixed && st.price !== null ? (
+                        <p className="text-2xl font-black text-black mb-4">
+                          RWF {st.price.toLocaleString()}
+                          <span className="text-xs font-medium text-gray-500"> / night</span>
+                        </p>
+                      ) : (
+                        <p className="text-lg font-black text-amber-700 mb-4">
+                          Price Not Fixed
+                        </p>
+                      )}
                     </div>
 
                     <button
                       type="button"
                       onClick={() => handleOpenRateModal(cat)}
-                      className="w-full py-2.5 px-4 bg-black hover:bg-gold hover:text-black text-white text-xs font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5"
+                      className="w-full py-2.5 px-4 bg-black hover:bg-gold hover:text-black text-white text-xs font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Edit2 size={13} /> Set Price Rate
                     </button>
@@ -381,12 +440,25 @@ export default function ReceptionistDashboardPage() {
               {roomsData.filter(room => roomFilter ? room.status === roomFilter : true).map((room) => {
                 const rPrice = room.price || 0;
                 return (
-                  <div key={room.id} onClick={() => setSelectedRoomId(room.id)} className={`p-4 rounded-2xl border text-center cursor-pointer transition-transform hover:scale-105 ${statusColor[room.status] ?? "bg-gray-50 text-gray-500 border-gray-200"}`}>
+                  <div
+                    key={room.id}
+                    onClick={() => {
+                      setSelectedRoomId(room.id);
+                      setRoomPriceEdit(String(room.price ?? 0));
+                    }}
+                    className={`p-4 rounded-2xl border text-center cursor-pointer transition-transform hover:scale-105 ${statusColor[room.status] ?? "bg-gray-50 text-gray-500 border-gray-200"}`}
+                  >
                     {/* Price on top of card */}
                     <div className="mb-2.5">
-                      <span className="inline-block px-2.5 py-1 bg-white/95 text-black font-black text-xs rounded-xl shadow-sm border border-black/10">
-                        RWF {rPrice.toLocaleString()} <span className="text-[10px] text-gray-500 font-bold">/ night</span>
-                      </span>
+                      {rPrice > 0 ? (
+                        <span className="inline-block px-2.5 py-1 bg-white/95 text-black font-black text-xs rounded-xl shadow-sm border border-black/10">
+                          RWF {rPrice.toLocaleString()} <span className="text-[10px] text-gray-500 font-bold">/ night</span>
+                        </span>
+                      ) : (
+                        <span className="inline-block px-2.5 py-1 bg-amber-100 text-amber-900 font-black text-[11px] rounded-xl shadow-xs border border-amber-300">
+                          Price Not Fixed
+                        </span>
+                      )}
                     </div>
                     <p className="text-2xl font-black mb-1">{room.id}</p>
                     <div className="flex items-center justify-center gap-1 text-xs font-bold">
@@ -429,31 +501,66 @@ export default function ReceptionistDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {bookings.filter(b => b.status === "Pending").map((b) => {
-                    const price = b.price || ROOM_PRICES[b.roomType] || 50000;
+                  {bookings.filter(b => b.status === "Pending").map((b, idx) => {
+                    const catResolved = getCategoryPriceStatus(b.roomType, roomsData).price;
+                    const price = b.price && b.price > 0 ? b.price : (catResolved ?? 0);
+                    const needsPrice = !b.price || b.price <= 0 || !b.amount || b.amount <= 0;
                     return (
-                      <tr key={b.id} className="hover:bg-gold/5 transition-colors">
+                      <tr key={`${b.id}-${idx}`} className="hover:bg-gold/5 transition-colors">
                         <td className="px-6 py-4 font-black text-black">{b.id}</td>
                         <td className="px-6 py-4">
                           <p className="font-bold text-black">{b.guestName}</p>
                           {b.phone && <p className="text-xs text-gray-400">{b.phone}</p>}
                         </td>
                         <td className="px-6 py-4 font-medium text-gray-700">{b.numberOfRooms || 1} x {b.roomType}</td>
-                        <td className="px-6 py-4 font-bold text-black">RWF {price.toLocaleString()}</td>
+                        <td className="px-6 py-4 font-bold text-black">
+                          {price > 0 ? (
+                            <span>RWF {price.toLocaleString()}</span>
+                          ) : (
+                            <span className="inline-block px-2 py-0.5 bg-amber-100 text-amber-800 rounded text-xs font-black border border-amber-200">
+                              Price Pending
+                            </span>
+                          )}
+                        </td>
                         <td className="px-6 py-4 text-xs font-medium text-gray-600">
                           {b.checkIn} &rarr; {b.checkOut} ({b.days || 1}d)
                         </td>
                         <td className="px-6 py-4 font-medium text-red-500">
                           {b.discount ? `-RWF ${b.discount.toLocaleString()}` : '0'}
                         </td>
-                        <td className="px-6 py-4 font-black text-green-600">RWF {(b.amount || 0).toLocaleString()}</td>
+                        <td className="px-6 py-4 font-black text-green-600">
+                          {b.amount && b.amount > 0 ? (
+                            `RWF ${b.amount.toLocaleString()}`
+                          ) : (
+                            <span className="text-amber-700 text-xs font-bold italic">Not Fixed</span>
+                          )}
+                        </td>
                         <td className="px-6 py-4 text-right">
-                          <button
-                            onClick={() => updateBooking(b.id, { status: "Confirmed" })}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all shadow-sm"
-                          >
-                            <CheckCircle size={14} /> Confirm
-                          </button>
+                          {needsPrice ? (
+                            <button
+                              onClick={() => {
+                                const days = b.days || 1;
+                                const rooms = b.numberOfRooms || 1;
+                                const suggestedPrice = price > 0 ? price : 0;
+                                const suggestedAmt = suggestedPrice > 0 ? Math.max(0, days * suggestedPrice * rooms - (b.discount || 0)) : 0;
+                                setFixingRoomBooking(b);
+                                setRoomFixForm({
+                                  price: String(suggestedPrice),
+                                  amount: String(suggestedAmt),
+                                });
+                              }}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all shadow-sm cursor-pointer"
+                            >
+                              <Edit2 size={13} /> Fix Price &amp; Confirm
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => updateBooking(b.id, { status: "Confirmed" })}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all shadow-sm cursor-pointer"
+                            >
+                              <CheckCircle size={14} /> Confirm
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
@@ -648,16 +755,35 @@ export default function ReceptionistDashboardPage() {
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.roomNo}</label>
-                      <select required value={form.roomAssigned} onChange={e => setForm({...form, roomAssigned: e.target.value})} className={`${inputClass} appearance-none`}>
+                      <select required value={form.roomAssigned} onChange={e => setForm({...form, roomAssigned: e.target.value, customRate: ""})} className={`${inputClass} appearance-none`}>
                         <option value="">{d.selectRoom}</option>
                         {roomsData.filter(r => r.status === "Available").map(r => {
-                          const rPrice = r.price !== undefined && r.price > 0 ? r.price : (ROOM_PRICES[r.type] || 50000);
+                          const catPrice = getCategoryPriceStatus(r.type, roomsData).price;
+                          const rPrice = r.price !== undefined && r.price > 0 ? r.price : catPrice;
                           return (
-                            <option key={r.id} value={r.id}>{r.id} — {r.type} (RWF {rPrice.toLocaleString()}/night)</option>
+                            <option key={r.id} value={r.id}>
+                              {r.id} — {r.type} ({rPrice && rPrice > 0 ? `RWF ${rPrice.toLocaleString()}/night` : "Price Not Fixed"})
+                            </option>
                           );
                         })}
                       </select>
                     </div>
+                    {form.roomAssigned && selectedRoomFixedPrice === null && (
+                      <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl space-y-2">
+                        <p className="text-xs font-bold text-amber-900">
+                          This room does not have a fixed price in the dashboard yet. Enter nightly rate:
+                        </p>
+                        <input
+                          required
+                          type="number"
+                          min="1"
+                          value={form.customRate}
+                          onChange={e => setForm({ ...form, customRate: e.target.value })}
+                          className={inputClass}
+                          placeholder="Nightly Rate (RWF)"
+                        />
+                      </div>
+                    )}
                     <div>
                       <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.checkInDate}</label>
                       <input required type="date" value={form.checkIn} onChange={e => setForm({...form, checkIn: e.target.value})} className={inputClass} />
@@ -757,15 +883,17 @@ export default function ReceptionistDashboardPage() {
                                 value={gb.paymentStatus || "Full Paid"} 
                                 onChange={(e) => {
                                   const newStatus = e.target.value as "Full Paid" | "Partially Paid" | "Not Yet Paid";
-                                  let newAmount = gb.amount;
-                                  if (newStatus !== "Not Yet Paid") {
-                                    const amtStr = window.prompt(`Enter amount for ${newStatus} (RWF):`, gb.amount.toString());
+                                  let newAdvance = gb.advancePaid ?? gb.amount;
+                                  if (newStatus === "Full Paid") {
+                                    newAdvance = gb.amount;
+                                  } else if (newStatus === "Partially Paid") {
+                                    const amtStr = window.prompt(`Enter advance paid for ${newStatus} (RWF):`, String(newAdvance));
                                     if (amtStr === null) return;
-                                    newAmount = parseFloat(amtStr) || 0;
+                                    newAdvance = Math.max(0, parseFloat(amtStr) || 0);
                                   } else {
-                                    newAmount = 0;
+                                    newAdvance = 0;
                                   }
-                                  updateBooking(gb.id, { paymentStatus: newStatus, amount: newAmount });
+                                  updateBooking(gb.id, { paymentStatus: newStatus, advancePaid: newAdvance });
                                 }}
                                 className={`text-xs font-bold px-2 py-1 rounded-lg border cursor-pointer outline-none ${
                                   gb.paymentStatus === 'Full Paid' || !gb.paymentStatus ? 'bg-green-100 text-green-700 border-green-200' :
@@ -793,7 +921,7 @@ export default function ReceptionistDashboardPage() {
                     </motion.tr>
                   ))}
                   {inHouseGuests.length === 0 && (
-                    <tr><td colSpan={5} className="px-6 py-12 text-center text-gray-400 font-medium">{d.noGuests}</td></tr>
+                    <tr><td colSpan={6} className="px-6 py-12 text-center text-gray-400 font-medium">{d.noGuests}</td></tr>
                   )}
                 </tbody>
               </table>
@@ -1090,15 +1218,54 @@ export default function ReceptionistDashboardPage() {
                       </div>
                       <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
                         <p className="text-xs text-gray-400 font-bold uppercase mb-1">Price / Night</p>
-                        <p className="font-black text-black">
-                          RWF {(room.price ?? 0).toLocaleString()}
-                        </p>
+                        {room.price && room.price > 0 ? (
+                          <p className="font-black text-black">
+                            RWF {room.price.toLocaleString()} <span className="text-[10px] font-bold text-green-700 bg-green-100 px-1.5 py-0.5 rounded ml-1">Fixed</span>
+                          </p>
+                        ) : (
+                          <p className="font-black text-amber-700 text-sm">Price Not Fixed</p>
+                        )}
                       </div>
-                      <div className="bg-gray-50 p-4 rounded-xl border border-gray-100 col-span-2">
+                      <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
                         <p className="text-xs text-gray-400 font-bold uppercase mb-1">{d.housekeeper}</p>
                         <p className="font-bold text-black">{room.housekeeper}</p>
                       </div>
                     </div>
+
+                    {/* Inline Room Rate Update */}
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        setRoomPriceSaving(true);
+                        try {
+                          await editRoom(room.id, { price: Math.max(0, parseFloat(roomPriceEdit) || 0) });
+                        } finally {
+                          setRoomPriceSaving(false);
+                        }
+                      }}
+                      className="mb-6 p-4 rounded-2xl bg-amber-50/50 border border-amber-200 flex flex-col sm:flex-row sm:items-end gap-3"
+                    >
+                      <div className="flex-1">
+                        <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
+                          Update Room {room.id} Rate (RWF)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={roomPriceEdit}
+                          onChange={(e) => setRoomPriceEdit(e.target.value)}
+                          className={inputClass}
+                          placeholder="e.g. 50000 (0 = Not Fixed)"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={roomPriceSaving}
+                        className="px-4 py-3 bg-black hover:bg-gold hover:text-black text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+                      >
+                        {roomPriceSaving ? "Saving..." : "Save Rate"}
+                      </button>
+                    </form>
                     
                     {room.status === "Occupied" && (
                       <div>
@@ -1539,7 +1706,7 @@ export default function ReceptionistDashboardPage() {
                   <input
                     required
                     type="number"
-                    min="1000"
+                    min="0"
                     step="1000"
                     value={rateInput}
                     onChange={(e) => setRateInput(e.target.value)}
@@ -1547,7 +1714,7 @@ export default function ReceptionistDashboardPage() {
                     placeholder="e.g. 80000"
                   />
                   <p className="text-[11px] text-gray-500 mt-1.5 font-medium">
-                    This price will instantly be applied across the hotel room booking system, Homepage, and Checkout page.
+                    This price will instantly be applied across the hotel room booking system, Homepage, and Checkout page. Set 0 to mark price as Not Fixed.
                   </p>
                 </div>
 
@@ -1565,6 +1732,93 @@ export default function ReceptionistDashboardPage() {
                     className="w-2/3 py-3 rounded-xl bg-gold hover:bg-gold-light text-black font-black text-sm uppercase tracking-wider shadow-md disabled:opacity-50"
                   >
                     {rateSaving ? "Saving Rate..." : "Save & Synchronize"}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+        {/* Fix Pending Room Booking Price Modal */}
+        {fixingRoomBooking && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-3xl p-6 md:p-8 max-w-md w-full shadow-2xl border-2 border-gray-100"
+            >
+              <div className="flex items-center justify-between pb-4 mb-4 border-b border-gray-100">
+                <div>
+                  <h3 className="font-heading font-black text-xl text-black">Fix Room Price &amp; Confirm</h3>
+                  <p className="text-xs text-gray-500 font-bold">
+                    {fixingRoomBooking.id} • {fixingRoomBooking.guestName} ({fixingRoomBooking.numberOfRooms || 1}x {fixingRoomBooking.roomType}, {fixingRoomBooking.days || 1}d)
+                  </p>
+                </div>
+                <button
+                  onClick={() => setFixingRoomBooking(null)}
+                  className="p-2 text-gray-400 hover:text-black rounded-xl hover:bg-gray-100"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const price = Math.max(0, parseFloat(roomFixForm.price) || 0);
+                  const amount = Math.max(0, parseFloat(roomFixForm.amount) || 0);
+                  updateBooking(fixingRoomBooking.id, { price, amount, status: "Confirmed" });
+                  setFixingRoomBooking(null);
+                }}
+                className="space-y-4"
+              >
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+                    Price / Night (RWF)
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    value={roomFixForm.price}
+                    onChange={(e) => {
+                      const p = parseFloat(e.target.value) || 0;
+                      const days = fixingRoomBooking.days || 1;
+                      const rooms = fixingRoomBooking.numberOfRooms || 1;
+                      const disc = fixingRoomBooking.discount || 0;
+                      setRoomFixForm({
+                        price: e.target.value,
+                        amount: String(Math.max(0, days * p * rooms - disc)),
+                      });
+                    }}
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+                    Total Stay Amount (RWF)
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min="0"
+                    value={roomFixForm.amount}
+                    onChange={(e) => setRoomFixForm({ ...roomFixForm, amount: e.target.value })}
+                    className={`${inputClass} font-black text-green-700 bg-green-50`}
+                  />
+                </div>
+                <div className="flex gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setFixingRoomBooking(null)}
+                    className="w-1/3 py-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-black font-bold text-sm"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="w-2/3 py-3 rounded-xl bg-green-600 hover:bg-green-700 text-white font-black text-sm uppercase tracking-wider shadow-md"
+                  >
+                    Fix Price &amp; Confirm
                   </button>
                 </div>
               </form>

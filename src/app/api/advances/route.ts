@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getOrCreateSheet } from '@/lib/googleSheets';
+import { requireStaff } from '@/lib/apiAuth';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,10 @@ const ADVANCE_HEADERS = [
   'CreatedAt',
 ];
 
-export async function GET() {
+export async function GET(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const sheet = await getOrCreateSheet('CustomerAdvances', ADVANCE_HEADERS);
     await sheet.loadHeaderRow();
@@ -28,7 +32,9 @@ export async function GET() {
       .map((row: any) => {
         const total = parseFloat(row.get('TotalAmount') || '0') || 0;
         const consumed = parseFloat(row.get('ConsumedAmount') || '0') || 0;
-        const balance = parseFloat(row.get('BalanceRemaining') || String(total - consumed)) || (total - consumed);
+        const rawBalance = row.get('BalanceRemaining');
+        const parsedBalance = rawBalance !== undefined && rawBalance !== '' ? parseFloat(rawBalance) : NaN;
+        const balance = !isNaN(parsedBalance) ? parsedBalance : Math.max(0, total - consumed);
 
         return {
           id: row.get('AdvanceID') || '',
@@ -54,6 +60,9 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await req.json();
     const sheet = await getOrCreateSheet('CustomerAdvances', ADVANCE_HEADERS);
@@ -76,9 +85,9 @@ export async function POST(req: Request) {
       advanceId = `ADV-${year}-${String(maxSeq + 1).padStart(3, '0')}`;
     }
 
-    const totalAmount = parseFloat(String(body.totalAmount || '0')) || 0;
-    const consumedAmount = parseFloat(String(body.consumedAmount || '0')) || 0;
-    const balanceRemaining = totalAmount - consumedAmount;
+    const totalAmount = Math.max(0, parseFloat(String(body.totalAmount || '0')) || 0);
+    const consumedAmount = Math.max(0, parseFloat(String(body.consumedAmount || '0')) || 0);
+    const balanceRemaining = Math.max(0, totalAmount - consumedAmount);
     const depositDate = body.depositDate || new Date().toISOString().split('T')[0];
     const status = body.status || (balanceRemaining <= 0 ? 'Fully Consumed' : 'Active');
     const createdAt = body.createdAt || new Date().toISOString();
@@ -123,6 +132,9 @@ export async function POST(req: Request) {
 }
 
 export async function PUT(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await req.json();
     const sheet = await getOrCreateSheet('CustomerAdvances', ADVANCE_HEADERS);
@@ -136,17 +148,17 @@ export async function PUT(req: Request) {
 
     let total = parseFloat(rowToUpdate.get('TotalAmount') || '0') || 0;
     if (body.totalAmount !== undefined) {
-      total = parseFloat(String(body.totalAmount)) || 0;
+      total = Math.max(0, parseFloat(String(body.totalAmount)) || 0);
       rowToUpdate.set('TotalAmount', total);
     }
 
     let consumed = parseFloat(rowToUpdate.get('ConsumedAmount') || '0') || 0;
     if (body.addConsumption !== undefined) {
       // Incremental consumption (e.g. guest bought drink or had room night)
-      consumed += parseFloat(String(body.addConsumption)) || 0;
+      consumed += Math.max(0, parseFloat(String(body.addConsumption)) || 0);
       rowToUpdate.set('ConsumedAmount', consumed);
     } else if (body.consumedAmount !== undefined) {
-      consumed = parseFloat(String(body.consumedAmount)) || 0;
+      consumed = Math.max(0, parseFloat(String(body.consumedAmount)) || 0);
       rowToUpdate.set('ConsumedAmount', consumed);
     }
 
@@ -191,6 +203,9 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const url = new URL(req.url);
     const id = url.searchParams.get('id');

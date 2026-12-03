@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server';
 import { getSheet } from '@/lib/googleSheets';
+import { requireStaff } from '@/lib/apiAuth';
 
-export async function GET() {
+export async function GET(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const sheet = await getSheet('Receipts');
     const rows = await sheet.getRows();
@@ -42,8 +46,14 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await req.json();
+    if (!body.id || !body.receipt_number) {
+      return NextResponse.json({ success: false, error: 'Receipt ID and receipt_number are required' }, { status: 400 });
+    }
     const sheet = await getSheet('Receipts');
     await sheet.addRow({
       ID: body.id,

@@ -1,6 +1,7 @@
 "use client";
 
-import { useHotel, BookingStatus, SaunaBooking, DEFAULT_SAUNA_PRICE } from "@/context/HotelContext";
+import { useHotel, BookingStatus, SaunaBooking, DEFAULT_SAUNA_PRICE, Booking } from "@/context/HotelContext";
+import { getCategoryPriceStatus } from "@/lib/roomCategories";
 import { motion, AnimatePresence } from "framer-motion";
 import { Search, ChevronDown, Filter, BedDouble, Calendar as CalendarIcon, ShoppingBag, Plus, X, CheckCircle, Flame, Edit2, Sparkles } from "lucide-react";
 import { useState } from "react";
@@ -24,6 +25,8 @@ export default function BookingsManagementPage() {
   const [saunaModal, setSaunaModal] = useState(false);
   const [saunaFixModal, setSaunaFixModal] = useState<SaunaBooking | null>(null);
   const [saunaFixForm, setSaunaFixForm] = useState({ price: "10000", amount: "10000", paymentMethod: "Cash", paymentStatus: "Not Yet Paid" as any });
+  const [roomFixModal, setRoomFixModal] = useState<Booking | null>(null);
+  const [roomFixForm, setRoomFixForm] = useState({ price: "0", amount: "0" });
   const [saunaForm, setSaunaForm] = useState({
     guestName: "",
     phone: "",
@@ -63,8 +66,9 @@ export default function BookingsManagementPage() {
   };
 
   const selectedRoom = roomsData.find(r => (form.roomId ? r.id === form.roomId : r.type === form.roomType)) || roomsData[0];
+  const selectedRoomFixedPrice = selectedRoom?.price && selectedRoom.price > 0 ? selectedRoom.price : null;
   const formDays = calculateFormDays();
-  const formPrice = selectedRoom?.price || form.price || 0;
+  const formPrice = selectedRoomFixedPrice ?? (form.price || 0);
   const formRooms = Math.max(1, form.numberOfRooms || 1);
   const formDiscount = Math.max(0, form.discount || 0);
   const formTotalRevenue = Math.max(0, (formDays * formPrice * formRooms) - formDiscount);
@@ -249,14 +253,16 @@ export default function BookingsManagementPage() {
             </thead>
             <tbody className="divide-y divide-gray-100">
               <AnimatePresence mode="popLayout">
-                {activeTab === "rooms" && filteredBookings.map((booking) => {
-                  const bPrice = booking.price || (roomsData.find(r => r.type === booking.roomType)?.price) || 0;
+                {activeTab === "rooms" && filteredBookings.map((booking, idx) => {
+                  const catPrice = getCategoryPriceStatus(booking.roomType, roomsData).price;
+                  const bPrice = booking.price && booking.price > 0 ? booking.price : (catPrice ?? 0);
+                  const needsPrice = bPrice <= 0 || !booking.amount || booking.amount <= 0;
                   const bDays = booking.days || 1;
                   const bDiscount = booking.discount || 0;
                   const adv = booking.advancePaid !== undefined ? booking.advancePaid : (booking.paymentStatus === "Full Paid" ? booking.amount : 0);
                   return (
                     <motion.tr
-                      key={booking.id}
+                      key={`${booking.id}-${idx}`}
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       exit={{ opacity: 0 }}
@@ -268,13 +274,27 @@ export default function BookingsManagementPage() {
                         {booking.phone && <p className="text-xs text-gray-400 font-normal">{booking.phone}</p>}
                       </td>
                       <td className="px-6 py-5 font-medium text-gray-600">{booking.numberOfRooms || 1} x {booking.roomType}</td>
-                      <td className="px-6 py-5 font-bold text-black">RWF {bPrice.toLocaleString()}</td>
+                      <td className="px-6 py-5 font-bold text-black">
+                        {bPrice > 0 ? (
+                          <span>RWF {bPrice.toLocaleString()}</span>
+                        ) : (
+                          <span className="inline-block px-2 py-0.5 bg-amber-100 text-amber-800 rounded text-xs font-black border border-amber-200">
+                            Not Fixed
+                          </span>
+                        )}
+                      </td>
                       <td className="px-6 py-5 font-medium text-gray-600">{bDays} d</td>
                       <td className="px-6 py-5 font-medium text-red-500">{bDiscount > 0 ? `-RWF ${bDiscount.toLocaleString()}` : '0'}</td>
                       <td className="px-6 py-5 font-medium text-gray-500 whitespace-nowrap">
                         {booking.checkIn} <span className="text-gray-300 mx-1">&rarr;</span> {booking.checkOut}
                       </td>
-                      <td className="px-6 py-5 font-black text-black">RWF {(booking.amount || 0).toLocaleString()}</td>
+                      <td className="px-6 py-5 font-black text-black">
+                        {booking.amount && booking.amount > 0 ? (
+                          `RWF ${booking.amount.toLocaleString()}`
+                        ) : (
+                          <span className="text-amber-700 text-xs font-bold italic">Not Fixed</span>
+                        )}
+                      </td>
                       <td className="px-6 py-5 font-bold">
                         <span className="text-green-600 block font-black">RWF {adv.toLocaleString()}</span>
                         <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold inline-block mt-0.5 ${
@@ -287,7 +307,24 @@ export default function BookingsManagementPage() {
                       </td>
                       <td className="px-6 py-5 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-2">
-                          {booking.status === "Pending" && (
+                          {needsPrice && (
+                            <button
+                              onClick={() => {
+                                const suggestedPrice = bPrice > 0 ? bPrice : 0;
+                                const suggestedAmt = suggestedPrice > 0 ? Math.max(0, bDays * suggestedPrice * (booking.numberOfRooms || 1) - bDiscount) : 0;
+                                setRoomFixModal(booking);
+                                setRoomFixForm({
+                                  price: String(suggestedPrice),
+                                  amount: String(suggestedAmt),
+                                });
+                              }}
+                              className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-black uppercase tracking-wider transition-all shadow-sm flex items-center gap-1 cursor-pointer"
+                              title="Fix nightly price and total amount"
+                            >
+                              <Edit2 size={13} /> Fix Price
+                            </button>
+                          )}
+                          {booking.status === "Pending" && !needsPrice && (
                             <button
                               onClick={() => updateBooking(booking.id, { status: "Confirmed" })}
                               className="px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-xs font-black uppercase tracking-wider transition-all shadow-sm flex items-center gap-1"
@@ -315,9 +352,9 @@ export default function BookingsManagementPage() {
                   );
                 })}
 
-                {activeTab === "events" && filteredEvents.map((booking) => (
+                {activeTab === "events" && filteredEvents.map((booking, idx) => (
                   <motion.tr
-                    key={booking.id}
+                    key={`${booking.id}-${idx}`}
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
@@ -359,9 +396,9 @@ export default function BookingsManagementPage() {
                   </motion.tr>
                 ))}
 
-                {activeTab === "sauna" && filteredSauna.map((booking) => (
+                {activeTab === "sauna" && filteredSauna.map((booking, idx) => (
                   <motion.tr
-                    key={booking.id}
+                    key={`${booking.id}-${idx}`}
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
@@ -464,7 +501,7 @@ export default function BookingsManagementPage() {
                   (activeTab === "events" && filteredEvents.length === 0) ||
                   (activeTab === "sauna" && filteredSauna.length === 0)) && (
                   <tr>
-                    <td colSpan={8} className="px-6 py-12 text-center text-gray-400 font-medium">
+                    <td colSpan={activeTab === "rooms" ? 10 : activeTab === "sauna" ? 8 : 6} className="px-6 py-12 text-center text-gray-400 font-medium">
                       No {activeTab} bookings found.
                     </td>
                   </tr>
@@ -519,7 +556,7 @@ export default function BookingsManagementPage() {
                       {roomsData.length > 0 ? (
                         roomsData.map(r => (
                           <option key={r.id} value={r.id}>
-                            Room {r.id} — {r.type} (RWF {(r.price || 0).toLocaleString()} / night) [{r.status}]
+                            Room {r.id} — {r.type} ({r.price && r.price > 0 ? `RWF ${r.price.toLocaleString()} / night` : "Price Not Fixed"}) [{r.status}]
                           </option>
                         ))
                       ) : (
@@ -530,17 +567,40 @@ export default function BookingsManagementPage() {
                   <div>
                     <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Price / Night (RWF)</label>
                     <div className="relative">
-                      <input
-                        type="number"
-                        readOnly
-                        value={formPrice}
-                        className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 bg-gray-100 text-black font-black text-sm cursor-not-allowed outline-none"
-                      />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-gray-400 uppercase bg-white px-2 py-0.5 rounded border">
-                        Locked
-                      </span>
+                      {selectedRoomFixedPrice !== null ? (
+                        <>
+                          <input
+                            type="number"
+                            readOnly
+                            value={formPrice}
+                            className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 bg-gray-100 text-black font-black text-sm cursor-not-allowed outline-none"
+                          />
+                          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-green-700 uppercase bg-green-50 px-2 py-0.5 rounded border border-green-200">
+                            Fixed Rate
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <input
+                            type="number"
+                            min="1"
+                            required
+                            value={form.price || ""}
+                            onChange={e => setForm({ ...form, price: parseFloat(e.target.value) || 0 })}
+                            placeholder="Enter nightly price"
+                            className="w-full px-4 py-3 pr-24 rounded-xl border-2 border-amber-300 bg-amber-50/40 text-black font-black text-sm focus:outline-none focus:border-gold"
+                          />
+                          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-amber-800 uppercase bg-amber-100 px-2 py-0.5 rounded border border-amber-300">
+                            Not Fixed
+                          </span>
+                        </>
+                      )}
                     </div>
-                    <p className="text-[11px] text-gray-400 mt-1 font-medium">Hardcoded from room registration</p>
+                    <p className="text-[11px] text-gray-400 mt-1 font-medium">
+                      {selectedRoomFixedPrice !== null
+                        ? "Fixed in Dashboard Room Pricing"
+                        : "Room has no fixed rate yet — enter nightly price"}
+                    </p>
                   </div>
                 </div>
 
@@ -696,6 +756,20 @@ export default function BookingsManagementPage() {
                   status: "Confirmed",
                 });
                 setSaunaModal(false);
+                setSaunaForm({
+                  guestName: "",
+                  phone: "",
+                  roomNumber: "",
+                  date: new Date().toISOString().split("T")[0],
+                  timeSlot: "14:00 - 15:30",
+                  guests: 1,
+                  sessionType: "Traditional Dry Sauna",
+                  price: 10000,
+                  amount: 10000,
+                  paymentMethod: "Cash",
+                  paymentStatus: "Not Yet Paid" as any,
+                  notes: "",
+                });
               }} className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Guest Full Name *</label>
@@ -815,6 +889,70 @@ export default function BookingsManagementPage() {
                 <div className="flex gap-3 pt-2">
                   <button type="button" onClick={() => setSaunaFixModal(null)} className="flex-1 py-3 rounded-xl font-bold border-2 border-gray-200 text-gray-600 hover:border-gray-400 transition-colors cursor-pointer">Cancel</button>
                   <button type="submit" className="flex-1 py-3 rounded-xl font-bold bg-amber-500 hover:bg-amber-600 text-white transition-all shadow-md cursor-pointer">Confirm &amp; Fix</button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+        {/* Fix Room Booking Price Modal */}
+        {roomFixModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+            <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="bg-white rounded-3xl p-8 w-full max-w-md shadow-2xl relative">
+              <button onClick={() => setRoomFixModal(null)} className="absolute top-4 right-4 p-2 text-gray-400 hover:text-black rounded-full hover:bg-gray-100 transition-colors cursor-pointer">
+                <X size={20} />
+              </button>
+              <div className="flex items-center gap-3 mb-6">
+                <div className="p-2.5 bg-amber-500 text-white rounded-xl shadow-sm">
+                  <BedDouble size={20} />
+                </div>
+                <div>
+                  <h2 className="text-xl font-black text-black">Fix Room Booking Price</h2>
+                  <p className="text-xs text-amber-700 font-bold uppercase">{roomFixModal.id} • {roomFixModal.guestName}</p>
+                </div>
+              </div>
+
+              <form onSubmit={(e) => {
+                e.preventDefault();
+                updateBooking(roomFixModal.id, {
+                  price: Math.max(0, parseFloat(roomFixForm.price) || 0),
+                  amount: Math.max(0, parseFloat(roomFixForm.amount) || 0),
+                });
+                setRoomFixModal(null);
+              }} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Price / Night (RWF)</label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    value={roomFixForm.price}
+                    onChange={e => {
+                      const p = parseFloat(e.target.value) || 0;
+                      const dDays = roomFixModal.days || 1;
+                      const dRooms = roomFixModal.numberOfRooms || 1;
+                      const dDisc = roomFixModal.discount || 0;
+                      setRoomFixForm({
+                        price: e.target.value,
+                        amount: String(Math.max(0, dDays * p * dRooms - dDisc)),
+                      });
+                    }}
+                    className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Total Stay Amount (RWF)</label>
+                  <input
+                    type="number"
+                    required
+                    min="0"
+                    value={roomFixForm.amount}
+                    onChange={e => setRoomFixForm({ ...roomFixForm, amount: e.target.value })}
+                    className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 bg-green-50 text-green-700 font-black text-sm focus:outline-none focus:border-gold"
+                  />
+                </div>
+                <div className="flex gap-3 pt-2">
+                  <button type="button" onClick={() => setRoomFixModal(null)} className="flex-1 py-3 rounded-xl font-bold border-2 border-gray-200 text-gray-600 hover:border-gray-400 transition-colors cursor-pointer">Cancel</button>
+                  <button type="submit" className="flex-1 py-3 rounded-xl font-bold bg-amber-500 hover:bg-amber-600 text-white transition-all shadow-md cursor-pointer">Save Price</button>
                 </div>
               </form>
             </motion.div>

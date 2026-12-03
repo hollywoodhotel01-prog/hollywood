@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server';
 import { getSheet } from '@/lib/googleSheets';
+import { requireStaff } from '@/lib/apiAuth';
 
-export async function GET() {
+export async function GET(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const sheet = await getSheet('InHouseGuests');
     const rows = await sheet.getRows();
@@ -24,8 +28,14 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await req.json();
+    if (!body.id || !body.fullName || !body.roomAssigned) {
+      return NextResponse.json({ success: false, error: 'Guest ID, fullName, and roomAssigned are required' }, { status: 400 });
+    }
     const sheet = await getSheet('InHouseGuests');
     await sheet.addRow({
       GuestID: body.id,

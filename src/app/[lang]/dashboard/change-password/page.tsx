@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, Suspense } from "react";
 import { useHotel } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -25,7 +25,7 @@ const ROLE_COLORS: Record<string, string> = {
   accountant: "bg-purple-500/20 text-purple-700 border-purple-500/30",
 };
 
-export default function ChangePasswordPage() {
+function ChangePasswordContent() {
   const { currentUser, staffUsers, changePassword, adminChangePassword } = useHotel();
   const { lang } = useLanguage();
   const router = useRouter();
@@ -35,7 +35,13 @@ export default function ChangePasswordPage() {
   const canAdminOverride = currentUser?.role === "admin" || currentUser?.role === "manager";
 
   // Tab mode: "self" (change my own password) or "admin" (override a staff member's password)
-  const [activeTab, setActiveTab] = useState<"self" | "admin">(canAdminOverride ? "admin" : "self");
+  const [activeTab, setActiveTab] = useState<"self" | "admin">("self");
+
+  useEffect(() => {
+    if (canAdminOverride) {
+      setActiveTab("admin");
+    }
+  }, [canAdminOverride]);
 
   // Self change state
   const [currentPassword, setCurrentPassword] = useState("");
@@ -642,5 +648,19 @@ export default function ChangePasswordPage() {
         </p>
       </div>
     </div>
+  );
+}
+
+export default function ChangePasswordPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="max-w-2xl mx-auto py-16 text-center text-gray-400 font-medium">
+          Loading security settings...
+        </div>
+      }
+    >
+      <ChangePasswordContent />
+    </Suspense>
   );
 }

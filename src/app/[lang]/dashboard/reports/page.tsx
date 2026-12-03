@@ -7,6 +7,7 @@ import { useHotel } from "@/context/HotelContext";
 import { useFinance } from "@/context/FinanceContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { isThisWeek, isThisMonth, parseISO } from "date-fns";
+import { authFetch } from "@/lib/authFetch";
 
 export default function ReportsDashboardPage() {
   const { bookings, conferenceBookings, dailySalesHistory, expenses, otherRevenues, saunaBookings, customerAdvances } = useHotel();
@@ -18,13 +19,13 @@ export default function ReportsDashboardPage() {
     ...(dict as any).reports
   };
 
-  const [timeframe, setTimeframe] = useState<"week" | "month">("month");
+  const [timeframe, setTimeframe] = useState<"week" | "month" | "all">("month");
   const [isDownloading, setIsDownloading] = useState(false);
 
   const handleDownload = async () => {
     setIsDownloading(true);
     try {
-      const res = await fetch('/api/reports/download');
+      const res = await authFetch('/api/reports/download');
       if (!res.ok) throw new Error("Failed to download");
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);
@@ -45,6 +46,7 @@ export default function ReportsDashboardPage() {
 
   const isDateMatch = (dateStr: string) => {
     if (!dateStr) return false;
+    if (timeframe === "all") return true;
     try {
       const date = parseISO(dateStr);
       if (timeframe === "week") return isThisWeek(date, { weekStartsOn: 1 });
@@ -60,7 +62,7 @@ export default function ReportsDashboardPage() {
     .filter(b => b.status !== "Cancelled" && (isDateMatch(b.advanceDate || b.checkIn) || isDateMatch(b.checkIn)))
     .reduce((s, b) => {
       const adv = b.advancePaid !== undefined ? b.advancePaid : (b.paymentStatus === "Full Paid" ? b.amount : 0);
-      return s + (adv > 0 ? adv : b.amount);
+      return s + Math.max(0, adv);
     }, 0);
 
   const advancesRev = (customerAdvances || []).filter(a => isDateMatch(a.depositDate)).reduce((s, a) => s + (a.totalAmount || 0), 0);
@@ -125,6 +127,12 @@ export default function ReportsDashboardPage() {
               className={`px-4 py-2 rounded-lg font-bold text-sm flex items-center gap-2 transition-all ${timeframe === "month" ? "bg-white text-black shadow-sm" : "text-gray-500 hover:text-black"}`}
             >
               <CalendarIcon size={16} /> {d.thisMonth}
+            </button>
+            <button 
+              onClick={() => setTimeframe("all")}
+              className={`px-4 py-2 rounded-lg font-bold text-sm flex items-center gap-2 transition-all ${timeframe === "all" ? "bg-white text-black shadow-sm" : "text-gray-500 hover:text-black"}`}
+            >
+              <Briefcase size={16} /> All Time
             </button>
           </div>
           <button 

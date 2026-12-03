@@ -3,99 +3,170 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { MapPin, Phone, Mail } from "lucide-react";
+import { ArrowUpRight, Smartphone } from "lucide-react";
+import { usePwaInstall } from "@/context/PwaInstallContext";
 
-export default function Footer({ lang, dict }: { lang: string, dict: any }) {
+interface FooterNavDict {
+  rooms?: string;
+  tour?: string;
+  conference?: string;
+  dining?: string;
+  facilities?: string;
+  wellness?: string;
+  sauna?: string;
+}
+
+export default function Footer({ lang, dict }: { lang: string; dict: FooterNavDict }) {
   const pathname = usePathname();
+  const { mounted: pwaMounted, isInstalled, triggerInstall } = usePwaInstall();
 
   if (pathname?.includes("/dashboard")) {
     return null;
   }
 
   return (
-    <footer className="bg-neutral-950 text-white pt-16 pb-12 border-t border-neutral-800">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-12 mb-12">
-          <div className="col-span-1 md:col-span-1">
-            <Link href={`/${lang}`} className="flex items-center gap-3 mb-4 group">
-              <div className="relative w-10 h-10 rounded-xl overflow-hidden shadow-sm border border-white/20 bg-white group-hover:scale-105 transition-all shrink-0 flex items-center justify-center">
+    <footer className="bg-[#0D0D0B] text-[#FAF8F4] border-t border-white/10">
+      <div className="max-w-7xl mx-auto px-5 sm:px-8 lg:px-10 pt-14 sm:pt-20 pb-10 sm:pb-12">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-10 md:gap-12 pb-12 sm:pb-16 border-b border-white/10">
+          {/* Brand */}
+          <div className="md:col-span-5">
+            <Link href={`/${lang}`} className="inline-flex items-center gap-3 group mb-4 sm:mb-6">
+              <div className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-full overflow-hidden bg-[#FAF8F4] ring-1 ring-white/20 shrink-0">
                 <Image
                   src="/logo.png"
-                  alt="Hollywood Hotel Logo"
-                  width={40}
-                  height={40}
-                  className="object-cover w-full h-full"
+                  alt="Hollywood Hotel Emblem"
+                  width={44}
+                  height={44}
+                  className="object-cover w-full h-full scale-110"
                 />
               </div>
-              <span className="font-heading font-black text-xl tracking-tight text-white">
-                Hollywood Hotel
-              </span>
+              <div className="flex flex-col leading-none">
+                <span className="font-heading text-xl sm:text-2xl font-medium tracking-[-0.01em] text-white">
+                  Hollywood
+                </span>
+                <span className="text-[9px] uppercase tracking-[0.34em] text-[#D4A441] mt-0.5">
+                  Hotel
+                </span>
+              </div>
             </Link>
-            <p className="text-gray-400 font-normal text-sm leading-relaxed mb-6">
-              Where every moment shines. Your premier destination for luxury stays, grand events, exquisite dining, and world-class wellness.
+            <p className="text-white/55 text-sm leading-relaxed max-w-xs font-light">
+              {lang === "rw"
+                ? "Ubwiza butuje, ibyumba bigezweho n'urugwiro i Rwimiyaga."
+                : "Quiet luxury, timeless architecture, and warm Rwandan hospitality."}
             </p>
+            {pwaMounted && !isInstalled && (
+              <button
+                type="button"
+                onClick={() => void triggerInstall()}
+                className="mt-5 inline-flex items-center gap-2.5 px-4 py-2.5 rounded-full border border-[#D4A441]/40 bg-white/[0.04] hover:bg-[#D4A441]/15 text-xs font-medium text-white transition-colors cursor-pointer"
+              >
+                <Smartphone size={14} className="text-[#D4A441]" />
+                <span>
+                  {lang === "rw" ? "Shyira App muri Telefoni" : "Install Mobile App"}
+                </span>
+                <span className="text-[10px] uppercase tracking-[0.12em] px-2 py-0.5 rounded-full bg-[#D4A441]/20 text-[#E6BC63] font-semibold">
+                  iOS &amp; Android
+                </span>
+              </button>
+            )}
           </div>
 
-          <div>
-            <h4 className="font-heading font-bold text-base mb-4 text-white uppercase tracking-wider text-xs">Explore</h4>
-            <ul className="space-y-3">
-              <li><Link href={`/${lang}`} className="text-gray-400 hover:text-white transition-colors text-sm">{dict.home}</Link></li>
-              <li><Link href={`/${lang}/rooms`} className="text-gray-400 hover:text-white transition-colors text-sm">{dict.rooms}</Link></li>
-              <li><Link href={`/${lang}/tour`} className="text-gray-400 hover:text-white transition-colors text-sm">{dict.tour || "Tour"}</Link></li>
-              <li><Link href={`/${lang}/conference`} className="text-gray-400 hover:text-white transition-colors text-sm">{dict.conference}</Link></li>
-              <li><Link href={`/${lang}/dining`} className="text-gray-400 hover:text-white transition-colors text-sm">{dict.dining}</Link></li>
-              <li><Link href={`/${lang}/facilities`} className="text-gray-400 hover:text-white transition-colors text-sm">{dict.facilities || dict.wellness}</Link></li>
-            </ul>
-          </div>
+          {/* Mobile 2-column compact Explore + Concierge */}
+          <div className="md:col-span-7 grid grid-cols-[5fr_7fr] sm:grid-cols-2 gap-6 sm:gap-12">
+            {/* Explore */}
+            <div>
+              <h4 className="font-sans text-[10px] sm:text-[11px] uppercase tracking-[0.26em] text-[#D4A441] mb-4 sm:mb-6 font-medium">
+                {lang === "rw" ? "Sura" : "Explore"}
+              </h4>
+              <ul className="space-y-2.5 sm:space-y-3 text-sm text-white/65">
+                <li>
+                  <Link href={`/${lang}/rooms`} className="hover:text-white transition-colors inline-block py-0.5">
+                    {dict.rooms}
+                  </Link>
+                </li>
+                <li>
+                  <Link href={`/${lang}/tour`} className="hover:text-white transition-colors inline-block py-0.5">
+                    {dict.tour || "Tour"}
+                  </Link>
+                </li>
+                <li>
+                  <Link href={`/${lang}/conference`} className="hover:text-white transition-colors inline-block py-0.5">
+                    {dict.conference}
+                  </Link>
+                </li>
+                <li>
+                  <Link href={`/${lang}/dining`} className="hover:text-white transition-colors inline-block py-0.5">
+                    {dict.dining}
+                  </Link>
+                </li>
+                <li>
+                  <Link href={`/${lang}/facilities`} className="hover:text-white transition-colors inline-block py-0.5">
+                    {dict.facilities || dict.wellness} &amp; {dict.sauna || (lang === "rw" ? "Sawuna" : "Sauna")}
+                  </Link>
+                </li>
+                <li>
+                  <Link href={`/${lang}/contact`} className="hover:text-white transition-colors inline-block py-0.5">
+                    {lang === "rw" ? "Twandikire" : "Contact"}
+                  </Link>
+                </li>
+              </ul>
+            </div>
 
-          <div className="col-span-1 md:col-span-2">
-            <h4 className="font-heading font-bold text-base mb-4 text-white uppercase tracking-wider text-xs">Contact Us</h4>
-            <ul className="space-y-4">
-              <li className="flex items-start gap-3 text-gray-400 font-normal">
-                <div className="bg-white/5 p-1.5 rounded-md mt-0.5 border border-white/10">
-                  <MapPin className="text-amber-400 shrink-0" size={15} />
-                </div>
-                <span className="text-sm mt-0.5">Kagitumba Road, Rwimiyaga<br />Nyagatare District, Eastern Province, Rwanda</span>
-              </li>
-              <li className="flex items-center gap-3 text-gray-400 font-normal">
-                <div className="bg-white/5 p-1.5 rounded-md border border-white/10">
-                  <Phone className="text-amber-400 shrink-0" size={15} />
-                </div>
-                <div className="flex flex-col text-sm">
+            {/* Direct Contact */}
+            <div>
+              <h4 className="font-sans text-[10px] sm:text-[11px] uppercase tracking-[0.26em] text-[#D4A441] mb-4 sm:mb-6 font-medium">
+                {lang === "rw" ? "Twandikire" : "Concierge"}
+              </h4>
+              <div className="space-y-3.5 text-sm text-white/70 font-light">
+                <p className="leading-relaxed text-xs sm:text-sm">
+                  Kagitumba Road, Rwimiyaga
+                  <br />
+                  Nyagatare, Rwanda
+                </p>
+                <div className="flex flex-col gap-1.5 text-xs sm:text-sm">
                   <a href="tel:+250788876479" className="hover:text-white transition-colors">
                     +250 788 876 479
                   </a>
                   <a
+                    href="mailto:hollywoodhotel01@gmail.com"
+                    className="hover:text-white transition-colors text-[11px] sm:text-sm whitespace-nowrap"
+                  >
+                    hollywoodhotel01@gmail.com
+                  </a>
+                </div>
+                <div className="pt-1 flex flex-col sm:flex-row sm:flex-wrap gap-2.5 sm:gap-4">
+                  <a
                     href="https://wa.me/250788876479"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-xs text-emerald-400 hover:underline font-semibold"
+                    className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.18em] text-[#D4A441] hover:text-[#E6BC63] transition-colors"
                   >
-                    Chat on WhatsApp
+                    <span>WhatsApp</span>
+                    <ArrowUpRight size={12} />
+                  </a>
+                  <a
+                    href="https://maps.google.com/?q=Hollywood+Hotel+Rwimiyaga+Nyagatare+Rwanda"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.18em] text-white/60 hover:text-white transition-colors"
+                  >
+                    <span>Maps</span>
+                    <ArrowUpRight size={12} />
                   </a>
                 </div>
-              </li>
-              <li className="flex items-center gap-3 text-gray-400 font-normal">
-                <div className="bg-white/5 p-1.5 rounded-md border border-white/10">
-                  <Mail className="text-amber-400 shrink-0" size={15} />
-                </div>
-                <a href="mailto:hollywoodhotel01@gmail.com" className="text-sm hover:text-white transition-colors">
-                  hollywoodhotel01@gmail.com
-                </a>
-              </li>
-            </ul>
+              </div>
+            </div>
           </div>
         </div>
 
-        <div className="border-t border-neutral-800/80 pt-8 flex flex-col md:flex-row justify-between items-center gap-4">
-          <p className="text-gray-500 font-normal text-xs">
-            &copy; {new Date().getFullYear()} Hollywood Hotel. All rights reserved.
-          </p>
-          <div className="flex gap-4">
-            <Link href={`/${lang}/login`} className="text-gray-400 hover:text-white transition-colors text-xs bg-white/5 px-3 py-1.5 rounded-lg border border-white/10">
-              Hotel Control System
-            </Link>
-          </div>
+        <div className="pt-7 flex flex-row justify-between items-center gap-4 text-xs text-white/40">
+          <p>&copy; {new Date().getFullYear()} Hollywood Hotel.</p>
+          <Link
+            href={`/${lang}/login`}
+            className="hover:text-white/80 transition-colors uppercase tracking-[0.18em] text-[10px]"
+          >
+            Staff Portal
+          </Link>
         </div>
       </div>
     </footer>

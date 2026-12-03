@@ -17,7 +17,7 @@ import { useState, useMemo } from "react";
 export default function AdminDashboardPage() {
   const {
     bookings, inHouseGuests, roomsData, conferenceBookings, currentUser,
-    expenses, otherRevenues, saunaBookings,
+    expenses, otherRevenues, saunaBookings, dailySalesHistory,
     staffUsers, createStaffUser, deleteStaffUser,
   } = useHotel();
   const { lang, dict } = useLanguage();
@@ -65,6 +65,11 @@ export default function AdminDashboardPage() {
     return otherRevenues.filter(r => r.date.startsWith(selectedMonth));
   }, [otherRevenues, selectedMonth]);
 
+  const filteredDailySales = useMemo(() => {
+    if (selectedMonth === "all") return dailySalesHistory || [];
+    return (dailySalesHistory || []).filter(h => h.date.startsWith(selectedMonth));
+  }, [dailySalesHistory, selectedMonth]);
+
   // ── Monthly Financial Report ──────────────────────────────────────
   const monthlyReport = useMemo(() => {
     const reportMap: Record<string, number> = {};
@@ -81,12 +86,21 @@ export default function AdminDashboardPage() {
       }
     });
     conferenceBookings.forEach(c => {
-      // Conference revenue is handled separately now
+      if (c.status === "Confirmed" && c.date) {
+        const month = c.date.substring(0, 7);
+        reportMap[month] = (reportMap[month] || 0) + ((c as any).amount || 0);
+      }
+    });
+    (dailySalesHistory || []).forEach(h => {
+      if (h.date) {
+        const month = h.date.substring(0, 7);
+        reportMap[month] = (reportMap[month] || 0) + (h.totalSales || 0);
+      }
     });
     return Object.entries(reportMap)
       .map(([month, revenue]) => ({ month, revenue }))
       .sort((a, b) => b.month.localeCompare(a.month));
-  }, [bookings, conferenceBookings, saunaBookings]);
+  }, [bookings, conferenceBookings, saunaBookings, dailySalesHistory]);
 
   const maxMonthlyRevenue = Math.max(...monthlyReport.map(r => r.revenue), 1);
 
@@ -105,9 +119,13 @@ export default function AdminDashboardPage() {
   const todayConferences = conferenceBookings.filter(b => b.date === today);
   const todaySauna = saunaBookings.filter(s => s.date === today);
   const todaySaunaRevenue = todaySauna.filter(s => s.status === "Confirmed").reduce((s, b) => s + (b.amount || 0), 0);
+  const todayPosRevenue = (dailySalesHistory || []).filter(h => h.date?.startsWith(today)).reduce((s, h) => s + (h.totalSales || 0), 0);
+  const todayOtherRevenue = otherRevenues.filter(r => r.date?.startsWith(today)).reduce((s, r) => s + (r.amount || 0), 0);
   const todayRevenue =
     todayBookings.filter(b => b.status === "Confirmed").reduce((s, b) => s + (b.amount || 0), 0) +
-    todaySaunaRevenue;
+    todaySaunaRevenue +
+    todayPosRevenue +
+    todayOtherRevenue;
   const todayCheckouts = bookings.filter(b => b.checkOut === today);
 
   // Monthly
@@ -115,9 +133,10 @@ export default function AdminDashboardPage() {
   const monthSauna = saunaBookings.filter(s => s.date.startsWith(thisMonth));
   const monthRevenue = monthBookings.filter(b => b.status === "Confirmed").reduce((s, b) => s + (b.amount || 0), 0);
   const monthSaunaRevenue = monthSauna.filter(s => s.status === "Confirmed").reduce((s, b) => s + (b.amount || 0), 0);
+  const monthPosRevenue = (dailySalesHistory || []).filter(h => h.date?.startsWith(thisMonth)).reduce((s, h) => s + (h.totalSales || 0), 0);
   const monthExpenses = expenses.filter(e => e.date.startsWith(thisMonth)).reduce((s, e) => s + (e.amount || 0), 0);
   const monthOtherRevenue = otherRevenues.filter(r => r.date.startsWith(thisMonth)).reduce((s, r) => s + (r.amount || 0), 0);
-  const monthTotalRevenue = monthRevenue + monthOtherRevenue + monthSaunaRevenue;
+  const monthTotalRevenue = monthRevenue + monthOtherRevenue + monthSaunaRevenue + monthPosRevenue;
   const monthProfit = monthTotalRevenue - monthExpenses;
 
   // Reception / Overall
@@ -137,6 +156,8 @@ export default function AdminDashboardPage() {
   const totalRevenueCalc =
     filteredBookings.filter(b => b.status === "Confirmed").reduce((s, b) => s + (b.amount || 0), 0) +
     filteredSaunaBookings.filter(s => s.status === "Confirmed").reduce((s, b) => s + (b.amount || 0), 0) +
+    filteredConfBookings.filter(c => c.status === "Confirmed").reduce((s, c) => s + ((c as any).amount || 0), 0) +
+    filteredDailySales.reduce((s, h) => s + (h.totalSales || 0), 0) +
     filteredOtherRevenues.reduce((s, r) => s + (r.amount || 0), 0);
 
   const totalExpensesCalc = filteredExpenses.reduce((s, e) => s + (e.amount || 0), 0);
@@ -179,16 +200,32 @@ export default function AdminDashboardPage() {
           <p className="text-gray-500 font-medium text-xs sm:text-base">{d.welcomeBack}. {d.fullControl}</p>
         </div>
 
-        {/* Reports Button */}
-        <button
-          id="open-reports-btn"
-          onClick={() => setShowReports(true)}
-          className="flex items-center gap-2 px-4 py-2 sm:px-6 sm:py-3 bg-black text-white rounded-xl sm:rounded-2xl font-bold text-xs sm:text-sm hover:bg-gray-900 transition-all shadow-sm hover:shadow-md group whitespace-nowrap self-start"
-        >
-          <FileText size={15} className="text-gold group-hover:scale-110 transition-transform" />
-          <span>{(d as any).reportsBtn || "Reports"}</span>
-          <span className="ml-1 text-[10px] bg-gold text-black font-black px-1.5 py-0.5 rounded-full">3</span>
-        </button>
+        {/* Period Filter + Reports Button */}
+        <div className="flex items-center gap-2.5 flex-wrap self-start">
+          <select
+            aria-label="Filter dashboard statistics by month"
+            value={selectedMonth}
+            onChange={(e) => setSelectedMonth(e.target.value)}
+            className="px-3.5 py-2 sm:py-3 bg-white border-2 border-gray-200 rounded-xl sm:rounded-2xl font-bold text-xs sm:text-sm text-black focus:outline-none focus:border-gold cursor-pointer shadow-xs"
+          >
+            <option value="all">{lang === "rw" ? "Igihe Cyose" : "All Time"}</option>
+            {monthlyReport.map((m) => (
+              <option key={m.month} value={m.month}>
+                {formatMonth(m.month)}
+              </option>
+            ))}
+          </select>
+
+          <button
+            id="open-reports-btn"
+            onClick={() => setShowReports(true)}
+            className="flex items-center gap-2 px-4 py-2 sm:px-6 sm:py-3 bg-black text-white rounded-xl sm:rounded-2xl font-bold text-xs sm:text-sm hover:bg-gray-900 transition-all shadow-sm hover:shadow-md group whitespace-nowrap cursor-pointer"
+          >
+            <FileText size={15} className="text-gold group-hover:scale-110 transition-transform" />
+            <span>{(d as any).reportsBtn || "Reports"}</span>
+            <span className="ml-1 text-[10px] bg-gold text-black font-black px-1.5 py-0.5 rounded-full">3</span>
+          </button>
+        </div>
       </div>
 
       {/* Stats */}
@@ -562,7 +599,7 @@ export default function AdminDashboardPage() {
             <motion.aside
               initial={{ x: "100%" }} animate={{ x: 0 }} exit={{ x: "100%" }}
               transition={{ type: "spring", stiffness: 320, damping: 32 }}
-              className="fixed top-0 right-0 z-50 h-screen w-full max-w-[480px] bg-white shadow-[−40px_0_80px_rgba(0,0,0,0.18)] flex flex-col"
+              className="fixed top-0 right-0 z-50 h-screen w-full max-w-[480px] bg-white shadow-[-40px_0_80px_rgba(0,0,0,0.18)] flex flex-col"
             >
               {/* Panel Header */}
               <div className="bg-black px-6 py-5 flex items-center justify-between shrink-0">

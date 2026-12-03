@@ -12,37 +12,37 @@
     "dashboard": "Dashboard"
   },
   "home": {
-    "welcome": "BEST HOTEL IN NYAGATARE • EASTERN PROVINCE'S #1 LUXURY HOTEL",
-    "heroTitle": "HOLLYWOOD HOTEL",
-    "heroSubtitle": "Rated the best hotel in Nyagatare and the flagship among hotels in Eastern Province, Rwanda — on Kagitumba Road, Rwimiyaga, offering executive suites, conference halls & spa near Akagera.",
-    "heroBadge": "Best Hotel in Nyagatare • Eastern Province, Rwanda • 4.9 ★",
-    "heroLocationTag": "Kagitumba Road • Rwimiyaga • Nyagatare • Eastern Province",
+    "welcome": "RWIMIYAGA · RWANDA",
+    "heroTitle": "Hollywood Hotel",
+    "heroSubtitle": "Quiet luxury in eastern Rwanda.",
+    "heroBadge": "Rwimiyaga · Rwanda",
+    "heroLocationTag": "Kagitumba Road · Rwimiyaga",
     "bookSuite": "Book Now",
     "planEvent": "Contact Us",
     "facilities": {
       "luxurySuites": "Luxury Suites",
-      "grandBallroom": "Grand Ballroom",
+      "grandBallroom": "Grand Marquee",
       "fineDining": "Fine Dining",
       "rooftopLounge": "Hollywood Bar",
-      "poolSpa": "Pool & Spa",
-      "primeLocation": "Prime Location"
+      "poolSpa": "Sauna & Wellness",
+      "primeLocation": "Botanical Gardens"
     },
     "why": {
-      "label": "About Us • Best Hotel in Nyagatare & Eastern Province",
-      "titleLine1": "The Best Hotel in Nyagatare",
-      "titleLine2": "& Flagship of Eastern Province",
-      "locationLabel": "Prime Nyagatare & Eastern Province Address",
-      "location": "Kagitumba Road, Rwimiyaga, Nyagatare District, Eastern Province, Rwanda",
-      "locationDirections": "View on Map",
-      "description": "Rising along Kagitumba Road in Rwimiyaga, Nyagatare District, Hollywood Hotel stands as the best hotel in Nyagatare and the premier destination among hotels in Eastern Province, Rwanda — uniting 100+ luxury rooms & VIP suites, executive conference venues, Hollywood Bar, gourmet dining, and wellness facilities with warm Rwandan hospitality.",
-      "exploreSuites": "Explore our suites"
+      "label": "The Sanctuary",
+      "titleLine1": "Where Calm Meets",
+      "titleLine2": "Refined Living.",
+      "locationLabel": "Address",
+      "location": "Kagitumba Road, Rwimiyaga, Rwanda",
+      "locationDirections": "Directions",
+      "description": "An intimate sanctuary of sunlit suites, lantern-lit courtyards, and effortless Rwandan hospitality.",
+      "exploreSuites": "Discover the hotel"
     },
     "accommodations": {
-      "label": "Our Accommodations",
-      "title": "Featured Suites",
-      "description": "From elegant deluxe rooms to our world-class Presidential Suite, every stay is a statement.",
-      "perNight": "/night",
-      "reserveNow": "Reserve Now",
+      "label": "Accommodations",
+      "title": "Suites & Rooms",
+      "description": "Four serene room classes crafted for deep rest.",
+      "perNight": "/ night",
+      "reserveNow": "Reserve",
       "featuredRooms": [
         {
           "name": "Deluxe Room",
@@ -96,19 +96,19 @@
       ]
     },
     "cta": {
-      "title": "Ready to Experience Hollywood?",
-      "description": "Book your stay today and step into a world where every detail is designed to impress.",
-      "button": "Book Your Stay Now"
+      "title": "Your Stay Awaits.",
+      "description": "Kagitumba Road · Rwimiyaga, Rwanda",
+      "button": "Reserve a Suite"
     },
     "conferenceSection": {
-      "title": "Conferences, Weddings & Events",
-      "description": "Host memorable events in our world-class venues. From corporate summits in our high-tech indoor conference hall to dream weddings, birthday galas, and celebrations under our grand outdoor marquee tent.",
-      "explore": "Explore Venues & Spaces"
+      "title": "Grand Gatherings",
+      "description": "Weddings under the stars. Summits without distraction.",
+      "explore": "Inquire"
     },
     "wellnessSection": {
-      "title": "Fitness & Wellness",
-      "description": "Maintain your wellness routine in our fully-equipped modern gymnasium. Featuring the latest cardiovascular and strength training equipment, alongside dedicated spaces for yoga, stretching, and rejuvenation.",
-      "explore": "View Facilities"
+      "title": "Crafted to Linger.",
+      "description": "Gardens, curated pours, cedar heat, and quiet movement.",
+      "explore": "Explore"
     },
     "easternProvinceHub": {
       "badge": "Best Hotel in Nyagatare • Eastern Province Regional Hub",
@@ -189,7 +189,7 @@
         },
         {
           "question": "What room categories and prices does Hollywood Hotel offer in Eastern Province?",
-          "answer": "We offer four luxury room classes with transparent RWF rates: Standard Rooms (from 50,000 RWF/night), Superior Sky-View Rooms (from 80,000 RWF/night), Deluxe Balcony & Office Rooms (from 120,000 RWF/night), and Executive VIP Suites (from 200,000 RWF/night), all including high-speed Wi-Fi and 24/7 concierge care."
+          "answer": "We offer four luxury room classes with transparent RWF rates set directly by our reception desk: Standard Rooms, Superior Sky-View Rooms, Deluxe Balcony & Office Rooms, and Executive VIP Suites — all including high-speed Wi-Fi and 24/7 concierge care. View live nightly rates on our Rooms or Booking page."
         },
         {
           "question": "Does Hollywood Hotel host conferences, government summits, and weddings in Eastern Province?",

@@ -3,31 +3,14 @@
  * Provides offline navigation, asset caching, and resilient network fallbacks.
  */
 
-const CACHE_NAME = "hollywood-hotel-v1";
+const CACHE_NAME = "hollywood-hotel-v3";
 const STATIC_ASSETS = [
-  "/",
   "/en",
   "/rw",
-  "/en/login",
-  "/rw/login",
-  "/en/dashboard",
-  "/rw/dashboard",
-  "/en/dashboard/receptionist",
-  "/en/dashboard/cashier",
-  "/en/dashboard/accountant",
-  "/en/dashboard/finance",
-  "/en/dashboard/invoices",
-  "/en/dashboard/receipts",
-  "/en/dashboard/rooms",
-  "/en/dashboard/reports",
+  "/en/rooms",
   "/en/book",
-  "/rw/book",
-  "/en/conference",
-  "/rw/conference",
-  "/en/sauna",
-  "/rw/sauna",
   "/en/contact",
-  "/rw/contact",
+  "/en/login",
   "/offline.html",
   "/manifest.webmanifest",
   "/favicon.ico",
@@ -37,7 +20,6 @@ const STATIC_ASSETS = [
   "/icon/android-chrome-512x512.png",
   "/icon/apple-touch-icon.png",
   "/logo.png",
-  "/hero.webp",
 ];
 
 // Install: Pre-cache core application shell
@@ -84,30 +66,25 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Skip Next.js HMR / dev websocket endpoints
+  if (url.pathname.startsWith("/_next/webpack-hmr") || url.pathname.includes("hot-update")) {
+    return;
+  }
+
   // 1. Non-GET requests (mutations): Network only (client sync engine handles offline queueing)
   if (request.method !== "GET") {
     return;
   }
 
-  // 2. API GET requests: Network first with Cache fallback
+  // 2. API GET requests: Network only (avoid caching authenticated staff data; IndexedDB handles offline sync)
   if (url.pathname.startsWith("/api/")) {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.status === 200) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(async () => {
-          const cached = await caches.match(request);
-          if (cached) return cached;
-          return new Response(
-            JSON.stringify({ success: false, offline: true, error: "Network unavailable (offline)" }),
-            { headers: { "Content-Type": "application/json" } }
-          );
-        })
+      fetch(request).catch(() => {
+        return new Response(
+          JSON.stringify({ success: false, offline: true, error: "Network unavailable (offline)" }),
+          { status: 503, headers: { "Content-Type": "application/json" } }
+        );
+      })
     );
     return;
   }
@@ -117,7 +94,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.status === 200) {
+          if (response.status === 200 && !response.redirected) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
           }
@@ -127,9 +104,10 @@ self.addEventListener("fetch", (event) => {
           const cachedPage = await caches.match(request);
           if (cachedPage) return cachedPage;
 
-          // Check if any matching page or localized page is cached
-          const enFallback = await caches.match("/en");
-          if (enFallback) return enFallback;
+          // Check locale-aware home fallback
+          const preferredLocale = url.pathname.startsWith("/rw") ? "/rw" : "/en";
+          const localeFallback = await caches.match(preferredLocale);
+          if (localeFallback) return localeFallback;
 
           const offlineFallback = await caches.match("/offline.html");
           if (offlineFallback) return offlineFallback;

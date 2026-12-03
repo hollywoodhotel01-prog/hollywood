@@ -28,6 +28,9 @@ import {
   deleteItemFromStore,
 } from "@/lib/offlineDb";
 import { syncEngine } from "@/lib/syncEngine";
+import { authFetch } from "@/lib/authFetch";
+import { auth } from "@/lib/firebase";
+import { onAuthStateChanged } from "firebase/auth";
 
 interface CreateInvoiceInput {
   invoice_number?: string;
@@ -94,8 +97,12 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     loadLocalFinance();
   }, []);
 
-  // 2. Fetch live data from backend
+  // 2. Fetch live data from backend (only when authenticated)
   const loadFinanceData = useCallback(async () => {
+    if (!auth.currentUser) {
+      setDataLoaded(true);
+      return;
+    }
     try {
       const safeJson = async (res: Response): Promise<any> => {
         try {
@@ -106,8 +113,8 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       };
 
       const [invRes, recRes] = await Promise.all([
-        fetch("/api/invoices"),
-        fetch("/api/receipts"),
+        authFetch("/api/invoices"),
+        authFetch("/api/receipts"),
       ]);
 
       const [invJson, recJson] = await Promise.all([
@@ -144,6 +151,12 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     loadFinanceData();
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      if (user) {
+        loadFinanceData();
+      }
+    });
+    return unsubAuth;
   }, [loadFinanceData]);
 
   // Hook syncEngine onSyncComplete to reload server data when Wi-Fi returns
@@ -212,122 +225,95 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     id: string,
     input: Partial<CreateInvoiceInput> & { status?: InvoiceStatus }
   ): Invoice | null => {
-    let updated: Invoice | null = null;
+    const existing = invoices.find((inv) => inv.id === id);
+    if (!existing) return null;
 
-    setInvoices((prev) =>
-      prev.map((inv) => {
-        if (inv.id !== id) return inv;
+    const calculatedItems = input.items
+      ? input.items.map((it) => calculateLineItem(it))
+      : existing.items;
 
-        const calculatedItems = input.items
-          ? input.items.map((it) => calculateLineItem(it))
-          : inv.items;
+    const globalDiscount =
+      input.global_discount !== undefined ? input.global_discount : existing.global_discount;
+    const shippingFee =
+      input.shipping_fee !== undefined ? input.shipping_fee : existing.summary.shipping_fee;
 
-        const globalDiscount =
-          input.global_discount !== undefined ? input.global_discount : inv.global_discount;
-        const shippingFee =
-          input.shipping_fee !== undefined ? input.shipping_fee : inv.summary.shipping_fee;
-
-        const summary = calculateInvoiceSummary(
-          calculatedItems,
-          globalDiscount,
-          shippingFee,
-          inv.summary.amount_paid
-        );
-
-        let newStatus = input.status || inv.status;
-        if (summary.balance_due <= 0 && inv.summary.amount_paid > 0) {
-          newStatus = "PAID";
-        } else if (inv.summary.amount_paid > 0 && summary.balance_due > 0) {
-          newStatus = "PARTIALLY_PAID";
-        }
-
-        updated = {
-          ...inv,
-          invoice_number: input.invoice_number || inv.invoice_number,
-          issue_date: input.issue_date || inv.issue_date,
-          due_date: input.due_date || inv.due_date,
-          status: newStatus,
-          currency: input.currency || inv.currency,
-          vendor: input.vendor || inv.vendor,
-          customer: input.customer || inv.customer,
-          items: calculatedItems,
-          summary,
-          global_discount: globalDiscount,
-          shipping_fee: shippingFee,
-          payment_terms: input.payment_terms || inv.payment_terms,
-          payment_instructions: input.payment_instructions || inv.payment_instructions,
-          notes: input.notes !== undefined ? input.notes : inv.notes,
-          order_id: input.order_id || inv.order_id,
-          updated_at: new Date().toISOString(),
-        };
-
-        return updated;
-      })
+    const summary = calculateInvoiceSummary(
+      calculatedItems,
+      globalDiscount,
+      shippingFee,
+      existing.summary.amount_paid
     );
 
-    if (updated) {
-      putItemToStore(STORES.INVOICES, updated).catch(console.error);
-      syncEngine.queueMutation(
-        "/api/invoices",
-        "PUT",
-        updated,
-        `Update invoice ${(updated as Invoice).invoice_number}`
-      ).catch(console.error);
+    let newStatus = input.status || existing.status;
+    if (summary.balance_due <= 0 && existing.summary.amount_paid > 0) {
+      newStatus = "PAID";
+    } else if (existing.summary.amount_paid > 0 && summary.balance_due > 0) {
+      newStatus = "PARTIALLY_PAID";
     }
+
+    const updated: Invoice = {
+      ...existing,
+      invoice_number: input.invoice_number || existing.invoice_number,
+      issue_date: input.issue_date || existing.issue_date,
+      due_date: input.due_date || existing.due_date,
+      status: newStatus,
+      currency: input.currency || existing.currency,
+      vendor: input.vendor || existing.vendor,
+      customer: input.customer || existing.customer,
+      items: calculatedItems,
+      summary,
+      global_discount: globalDiscount,
+      shipping_fee: shippingFee,
+      payment_terms: input.payment_terms || existing.payment_terms,
+      payment_instructions: input.payment_instructions || existing.payment_instructions,
+      notes: input.notes !== undefined ? input.notes : existing.notes,
+      order_id: input.order_id || existing.order_id,
+      updated_at: new Date().toISOString(),
+    };
+
+    setInvoices((prev) => prev.map((inv) => (inv.id === id ? updated : inv)));
+    putItemToStore(STORES.INVOICES, updated).catch(console.error);
+    syncEngine.queueMutation(
+      "/api/invoices",
+      "PUT",
+      updated,
+      `Update invoice ${updated.invoice_number}`
+    ).catch(console.error);
 
     return updated;
   };
 
   const cancelInvoice = (id: string): boolean => {
-    let success = false;
-    let targetInv: Invoice | null = null;
+    const existing = invoices.find((inv) => inv.id === id);
+    if (!existing) return false;
 
-    setInvoices((prev) =>
-      prev.map((inv) => {
-        if (inv.id === id) {
-          success = true;
-          targetInv = { ...inv, status: "CANCELLED", updated_at: new Date().toISOString() };
-          return targetInv;
-        }
-        return inv;
-      })
-    );
+    const targetInv: Invoice = { ...existing, status: "CANCELLED", updated_at: new Date().toISOString() };
+    setInvoices((prev) => prev.map((inv) => (inv.id === id ? targetInv : inv)));
+    putItemToStore(STORES.INVOICES, targetInv).catch(console.error);
+    syncEngine.queueMutation(
+      "/api/invoices",
+      "PUT",
+      { id, status: "CANCELLED" },
+      `Cancel invoice ${targetInv.invoice_number}`
+    ).catch(console.error);
 
-    if (targetInv) {
-      putItemToStore(STORES.INVOICES, targetInv).catch(console.error);
-      syncEngine.queueMutation(
-        "/api/invoices",
-        "PUT",
-        { id, status: "CANCELLED" },
-        `Cancel invoice ${(targetInv as Invoice).invoice_number}`
-      ).catch(console.error);
-    }
-
-    return success;
+    return true;
   };
 
   const deleteInvoice = (id: string): boolean => {
-    let success = false;
-    setInvoices((prev) => {
-      const exists = prev.some((inv) => inv.id === id);
-      if (exists) {
-        success = true;
-        return prev.filter((inv) => inv.id !== id);
-      }
-      return prev;
-    });
+    const exists = invoices.some((inv) => inv.id === id);
+    if (!exists) return false;
 
-    if (success) {
-      deleteItemFromStore(STORES.INVOICES, id).catch(console.error);
-      syncEngine.queueMutation(
-        `/api/invoices?id=${id}`,
-        "DELETE",
-        null,
-        `Delete invoice ${id}`
-      ).catch(console.error);
-    }
+    setInvoices((prev) => prev.filter((inv) => inv.id !== id));
+    deleteItemFromStore(STORES.INVOICES, id).catch(console.error);
+    syncEngine.queueMutation(
+      `/api/invoices?id=${id}`,
+      "DELETE",
+      null,
+      `Delete invoice ${id}`
+    ).catch(console.error);
 
-    return success;
+    return true;
   };
 
   const recordPayment = (payment: PaymentSubmission): Receipt | null => {
@@ -448,13 +434,11 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     const d2 = new Date(booking.checkOut);
     const nights = Math.max(1, Math.round((d2.getTime() - d1.getTime()) / (1000 * 3600 * 24)));
 
-    const prices: Record<string, number> = {
-      "Luxury Room": 200000,
-    };
-
     const roomsCount = booking.numberOfRooms || 1;
     const unitPrice =
-      prices[booking.roomType] || Math.round(booking.amount / (nights * roomsCount));
+      booking.price && booking.price > 0
+        ? booking.price
+        : Math.round(booking.amount / (nights * roomsCount));
 
     const itemInput = {
       item_id: `ROOM-${booking.roomType.substring(0, 2).toUpperCase()}`,
@@ -470,11 +454,12 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     return createInvoice({
       order_id: booking.id,
       status: "ISSUED",
+      currency: "RWF",
       customer: {
-        customer_id: `CUST-${booking.id.replace("MH-2026-", "")}`,
+        customer_id: `CUST-${booking.id.replace(/^(MH|HH)-\d{4}-/, "")}`,
         name: booking.guestName,
         email: `${booking.guestName.toLowerCase().replace(/\s+/g, ".")}@example.com`,
-        phone: "+250 788 000 000",
+        phone: booking.phone || "+250 788 000 000",
         address: "Hollywood Hotel Guest",
       },
       items: [itemInput],

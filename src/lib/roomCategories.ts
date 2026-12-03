@@ -131,9 +131,9 @@ export const ROOM_CATEGORIES: RoomCategory[] = [
     id: "executive-suite",
     name: "Executive Suite",
     slug: "executive-suite",
-    typeMatch: ["Executive Suite", "Executive Room", "executive suite", "Presidential", "Presidential Suite", "Hollywood Suite"],
+    typeMatch: ["Executive Suite", "Executive Room", "executive suite", "Presidential", "Presidential Suite"],
     defaultPrice: 200000,
-    image: "/bed.webp",
+    image: "/vip.webp",
     badge: "VIP Saloon & Big Balcony",
     shortDescription: "Big balcony, wardrobe, modern bathroom, sky view, and fancy saloon / VIP lounge.",
     checkoutOffer: "Offered with big balcony, spacious wardrobe, modern bathroom, sky view, and fancy saloon (VIP lounge).",
@@ -163,39 +163,112 @@ export const ROOM_CATEGORIES: RoomCategory[] = [
   },
 ];
 
+export interface CategoryPriceStatus<T extends { type?: string; price?: number } = { type?: string; price?: number }> {
+  category: RoomCategory | null;
+  price: number | null;
+  isFixed: boolean;
+  matchingRooms: T[];
+  unfixedCount: number;
+  hasMismatch: boolean;
+}
+
+/**
+ * Checks whether a room record's `type` belongs to the given RoomCategory.
+ */
+export function roomMatchesCategory(roomType: string | undefined, cat: RoomCategory): boolean {
+  if (!roomType) return false;
+  const rType = roomType.toLowerCase().trim();
+  return (
+    rType === cat.id.toLowerCase() ||
+    rType === cat.name.toLowerCase() ||
+    cat.typeMatch.some((tm) => tm.toLowerCase() === rType) ||
+    rType.includes(cat.id.toLowerCase())
+  );
+}
+
+/**
+ * Finds a RoomCategory if the query explicitly matches one, or returns null.
+ */
+export function findCategoryExact(query?: string | null): RoomCategory | null {
+  if (!query) return null;
+  const q = query.toLowerCase().trim();
+  return (
+    ROOM_CATEGORIES.find(
+      (c) =>
+        c.id.toLowerCase() === q ||
+        c.name.toLowerCase() === q ||
+        c.slug.toLowerCase() === q ||
+        c.typeMatch.some((tm) => tm.toLowerCase() === q)
+    ) || null
+  );
+}
+
+/**
+ * Inspects dashboard roomsData for a category (or custom room type) and returns
+ * whether its price is fixed in the dashboard, the resolved price, and mismatch/unfixed info.
+ */
+export function getCategoryPriceStatus<T extends { type?: string; price?: number }>(
+  categoryIdOrName: string,
+  roomsData?: T[]
+): CategoryPriceStatus<T> {
+  const norm = (categoryIdOrName || "").toLowerCase().trim();
+  const cat = findCategoryExact(categoryIdOrName);
+
+  const matchingRooms: T[] =
+    roomsData && roomsData.length > 0
+      ? roomsData.filter((r) => {
+          if (!r.type) return false;
+          if (cat) return roomMatchesCategory(r.type, cat);
+          const rType = r.type.toLowerCase().trim();
+          return rType === norm || rType.includes(norm);
+        })
+      : [];
+
+  const pricedRooms = matchingRooms.filter(
+    (r) => typeof r.price === "number" && Number.isFinite(r.price) && r.price > 0
+  );
+  const unfixedCount = matchingRooms.length - pricedRooms.length;
+
+  let resolvedPrice: number | null = null;
+  if (pricedRooms.length > 0) {
+    if (cat) {
+      const primaryNames = [cat.name.toLowerCase(), `${cat.name.toLowerCase()} room`];
+      const primaryMatch = pricedRooms.find((r) =>
+        primaryNames.includes((r.type || "").toLowerCase().trim())
+      );
+      resolvedPrice = primaryMatch?.price ?? pricedRooms[0].price ?? null;
+    } else {
+      resolvedPrice = pricedRooms[0].price ?? null;
+    }
+  }
+
+  const distinctPrices = new Set(pricedRooms.map((r) => r.price));
+  const hasMismatch =
+    matchingRooms.length > 0 && (unfixedCount > 0 || distinctPrices.size > 1);
+
+  return {
+    category: cat,
+    price: resolvedPrice && resolvedPrice > 0 ? resolvedPrice : null,
+    isFixed: resolvedPrice !== null && resolvedPrice > 0,
+    matchingRooms,
+    unfixedCount,
+    hasMismatch,
+  };
+}
+
 /**
  * Resolves the live price for a given category using the roomsData set by reception.
- * Falls back to default category price.
+ * Falls back to default category price when roomsData does not yet have a fixed price.
  */
 export function getCategoryPrice(
   categoryIdOrName: string,
   roomsData?: Array<{ type?: string; price?: number }>
 ): number {
-  const norm = categoryIdOrName.toLowerCase().trim();
-  const cat = ROOM_CATEGORIES.find(
-    (c) =>
-      c.id.toLowerCase() === norm ||
-      c.name.toLowerCase() === norm ||
-      c.typeMatch.some((tm) => tm.toLowerCase() === norm)
-  );
-
-  if (roomsData && roomsData.length > 0) {
-    // Look for exact or partial type match in rooms registered by reception
-    const match = roomsData.find((r) => {
-      if (!r.type) return false;
-      const rType = r.type.toLowerCase().trim();
-      if (cat) {
-        return cat.typeMatch.some((tm) => tm.toLowerCase() === rType) || rType.includes(cat.id);
-      }
-      return rType === norm || rType.includes(norm);
-    });
-
-    if (match && typeof match.price === "number" && match.price > 0) {
-      return match.price;
-    }
+  const status = getCategoryPriceStatus(categoryIdOrName, roomsData);
+  if (status.price !== null && status.price > 0) {
+    return status.price;
   }
-
-  return cat ? cat.defaultPrice : 50000;
+  return status.category ? status.category.defaultPrice : 0;
 }
 
 /**

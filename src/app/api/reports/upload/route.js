@@ -1,33 +1,44 @@
 import { NextResponse } from 'next/server';
 import { parseXpsReport } from '@/lib/parseXpsReport';
 import { getSheet } from '@/lib/googleSheets';
+import { requireStaff } from '@/lib/apiAuth';
+
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB
 
 // Helper to delete existing rows for a given date to avoid duplication
 async function clearExistingDataForDate(sheetName, dateStr) {
-  try {
-    const sheet = await getSheet(sheetName);
-    const rows = await sheet.getRows();
-    
-    // Delete from bottom up to avoid index shifting issues
-    for (let i = rows.length - 1; i >= 0; i--) {
-      const row = rows[i];
-      if (row.get('Date') === dateStr) {
-        await row.delete();
-      }
+  const sheet = await getSheet(sheetName);
+  const rows = await sheet.getRows();
+
+  // Delete from bottom up to avoid index shifting issues
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row.get('Date') === dateStr) {
+      await row.delete();
     }
-  } catch (err) {
-    console.warn(`Could not clear existing data for ${sheetName}:`, err);
   }
 }
 
 // POST /api/reports/upload -> counter staff uploads the SimbaPOS .xps export
 export async function POST(request) {
+  const auth = await requireStaff(request);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const formData = await request.formData();
     const file = formData.get('file');
 
-    if (!file) {
+    if (!file || typeof file.arrayBuffer !== 'function') {
       return NextResponse.json({ error: 'No file uploaded' }, { status: 400 });
+    }
+
+    const fileName = (file.name || '').toLowerCase();
+    if (!fileName.endsWith('.xps')) {
+      return NextResponse.json({ error: 'Only .xps SimbaPOS report files are accepted.' }, { status: 400 });
+    }
+
+    if (typeof file.size === 'number' && file.size > MAX_UPLOAD_BYTES) {
+      return NextResponse.json({ error: 'File exceeds maximum allowed size (20 MB).' }, { status: 400 });
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());

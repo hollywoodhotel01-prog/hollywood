@@ -7,17 +7,17 @@ interface PlaceholderImageProps {
 
 const labelToImageMap: Record<string, string> = {
   // Hero
-  "Hero: Hotel Exterior": "/hero.png",
+  "Hero: Hotel Exterior": "/hero.webp",
 
   // Home Page
   "Lobby / Reception Area": "/reception.webp",
   
   // Rooms & Suites
-  "Photo: Standard Room": "/room.png",
-  "Photo: Deluxe Room": "/room.png",
-  "Photo: Executive Room": "/room.png",
-  "Photo: Hollywood Suite": "/room.png",
-  "Room View": "/room.png",
+  "Photo: Standard Room": "/sta.webp",
+  "Photo: Deluxe Room": "/bed.webp",
+  "Photo: Executive Room": "/vip.webp",
+  "Photo: Hollywood Suite": "/lux.webp",
+  "Room View": "/bed.webp",
   
   // Conference Page
   "Conference Setup: U-Shape": "/salle.webp",

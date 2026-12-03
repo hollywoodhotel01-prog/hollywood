@@ -85,7 +85,11 @@ export function parseXpsReport(buffer) {
     let pendingName = null;
     while (idx < endIdx) {
       const token = tokens[idx]?.trim();
-      if (!token || token.toLowerCase() === 'total') {
+      if (!token) {
+        idx += 1;
+        continue;
+      }
+      if (token.toLowerCase() === 'total') {
         idx += 2;
         continue;
       }
@@ -100,7 +104,7 @@ export function parseXpsReport(buffer) {
         rows.push({
           category: pendingName || 'Unspecified',
           percent: token,
-          value: valueType === 'amount' ? toAmount(valueToken) : parseInt(valueToken, 10) || 0,
+          value: valueType === 'amount' ? toAmount(valueToken) : parseInt((valueToken || '').replace(/,/g, ''), 10) || 0,
         });
         pendingName = null;
         idx += 2;
@@ -136,8 +140,9 @@ export function parseXpsReport(buffer) {
       const qtyToken = tokens[idx + 1]?.trim();
       const amountToken = tokens[idx + 2]?.trim();
 
-      const qty = parseInt(qtyToken?.replace(/,/g, ''), 10);
-      const amount = toAmount(amountToken);
+      const qty = /^\d[\d,]*$/.test(qtyToken || '') ? parseInt(qtyToken.replace(/,/g, ''), 10) : NaN;
+      const isValidAmountToken = /^-?\d[\d,]*(\.\d+)?$/.test((amountToken || '').replace(/\s+/g, ''));
+      const amount = isValidAmountToken ? toAmount(amountToken) : NaN;
 
       if (
         name &&

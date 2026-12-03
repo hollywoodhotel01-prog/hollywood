@@ -1,5 +1,10 @@
 import { redirect } from "next/navigation";
 
-export default function AccountantRedirect() {
-  redirect("/dashboard/finance");
+export default async function AccountantRedirect({
+  params,
+}: {
+  params: Promise<{ lang: string }>;
+}) {
+  const { lang } = await params;
+  redirect(`/${lang}/dashboard/finance`);
 }

@@ -13,6 +13,7 @@ import {
   getMetadata,
   SyncQueueItem,
 } from "./offlineDb";
+import { authFetch } from "./authFetch";
 
 export type SyncStatus = "online" | "offline" | "syncing";
 
@@ -215,17 +216,21 @@ class SyncEngine {
             fetchOptions.body = JSON.stringify(item.payload);
           }
 
-          const res = await fetch(item.endpoint, fetchOptions);
+          const res = await authFetch(item.endpoint, fetchOptions);
 
           if (res.ok || res.status === 200 || res.status === 201) {
             // Successfully synchronized! Remove from queue
             await removeSyncQueueItem(item.id);
             synced++;
+          } else if (res.status === 401 || res.status === 403) {
+            // Auth error: keep in queue until user re-authenticates
+            throw new Error(`Authentication required (HTTP ${res.status})`);
           } else if (res.status === 400 || res.status === 404 || res.status === 409) {
-            // Non-recoverable client error or conflict, remove so queue is not permanently stuck
+            // Non-recoverable client error or conflict, remove so queue is not permanently stuck, but surface error
             console.warn(`Sync item ${item.id} received status ${res.status}. Removing from queue.`);
+            this.lastError = `Sync rejected (${res.status}) for ${item.endpoint}`;
             await removeSyncQueueItem(item.id);
-            synced++;
+            failed++;
           } else {
             // Server error 5xx: keep in queue for next retry
             throw new Error(`Server returned HTTP ${res.status}`);

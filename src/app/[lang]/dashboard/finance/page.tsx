@@ -601,12 +601,12 @@ export default function DailyFinanceDashboard() {
                   })}
 
                   {/* Room bookings with advance payments */}
-                  {bookings.filter(b => b.status !== "Cancelled" && (b.advancePaid || b.paymentStatus === "Full Paid")).map((b) => {
+                  {bookings.filter(b => b.status !== "Cancelled" && (b.advancePaid || b.paymentStatus === "Full Paid")).map((b, idx) => {
                     const advPaid = b.advancePaid !== undefined ? b.advancePaid : (b.paymentStatus === "Full Paid" ? b.amount : 0);
                     const consumed = b.consumedAmount || 0;
                     const remaining = Math.max(0, advPaid - consumed);
                     return (
-                      <tr key={`b-${b.id}`} className="hover:bg-blue-50/20 transition-colors">
+                      <tr key={`b-${b.id}-${idx}`} className="hover:bg-blue-50/20 transition-colors">
                         <td className="px-6 py-4 font-bold text-gray-900">
                           {b.guestName}
                           <span className="block text-xs font-normal text-blue-600">{b.id} • {b.roomType}</span>

@@ -1,25 +1,36 @@
 import { NextResponse } from 'next/server';
 import { getSheet } from '@/lib/googleSheets';
+import { requireStaff } from '@/lib/apiAuth';
 
-export async function GET() {
+export async function GET(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const sheet = await getSheet('Bookings');
     await sheet.loadHeaderRow();
     const rows = await sheet.getRows();
-    const bookings = rows.map((row: any) => {
+    const seenIds = new Set<string>();
+    const bookings = rows.map((row: any, idx: number) => {
       const amount = parseFloat(row.get('Amount') || '0') || 0;
       const paymentStatus = row.get('PaymentStatus') || 'Full Paid';
-      let advancePaid = parseFloat(row.get('AdvancePaid') || '0');
-      if (isNaN(advancePaid) || advancePaid === 0) {
-        if (paymentStatus === 'Full Paid') {
-          advancePaid = amount;
-        }
+      const rawAdvance = row.get('AdvancePaid');
+      let advancePaid = parseFloat(rawAdvance || '0');
+      if (isNaN(advancePaid) || (rawAdvance === undefined && paymentStatus === 'Full Paid')) {
+        advancePaid = paymentStatus === 'Full Paid' ? amount : 0;
       }
       const advanceDate = row.get('AdvanceDate') || row.get('CheckInDate') || '';
       const consumedAmount = parseFloat(row.get('ConsumedAmount') || '0') || 0;
 
+      const rawId = String(row.get('BookingID') || `ROW-${idx + 2}`);
+      let uniqueId = rawId;
+      if (seenIds.has(uniqueId)) {
+        uniqueId = `${rawId}-r${idx + 2}`;
+      }
+      seenIds.add(uniqueId);
+
       return {
-        id: row.get('BookingID'),
+        id: uniqueId,
         guestName: row.get('GuestName'),
         roomType: row.get('RoomType'),
         numberOfRooms: parseInt(row.get('NumberOfRooms') || '1', 10),
@@ -46,19 +57,33 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
+    if (!body.id || !body.guestName || !body.roomType) {
+      return NextResponse.json({ success: false, error: 'Booking ID, guestName, and roomType are required' }, { status: 400 });
+    }
+    const amount = Math.max(0, Number(body.amount ?? 0) || 0);
+    const price = Math.max(0, Number(body.price ?? 0) || 0);
+    const days = Math.max(1, parseInt(String(body.days ?? 1), 10) || 1);
+    const discount = Math.max(0, Number(body.discount ?? 0) || 0);
+
     const sheet = await getSheet('Bookings');
     await sheet.loadHeaderRow();
     const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount'].filter(h => !sheet.headerValues.includes(h));
     if (needed.length > 0) {
       await sheet.setHeaderRow([...sheet.headerValues, ...needed]);
     }
-    const amount = body.amount !== undefined ? body.amount : 0;
+    const existingRows = await sheet.getRows();
+    const existingIds = new Set(existingRows.map((r: any) => String(r.get('BookingID') || '')));
+    let bookingId = String(body.id);
+    while (existingIds.has(bookingId)) {
+      bookingId = `${body.id}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+    }
+
     const paymentStatus = body.paymentStatus || 'Full Paid';
-    const advancePaid = body.advancePaid !== undefined ? body.advancePaid : (paymentStatus === 'Full Paid' ? amount : 0);
+    const advancePaid = body.advancePaid !== undefined ? Math.max(0, Number(body.advancePaid) || 0) : (paymentStatus === 'Full Paid' ? amount : 0);
     const advanceDate = body.advanceDate || body.checkIn || new Date().toISOString().split('T')[0];
 
     await sheet.addRow({
-      BookingID: body.id,
+      BookingID: bookingId,
       GuestName: body.guestName,
       RoomType: body.roomType,
       NumberOfRooms: body.numberOfRooms || 1,
@@ -68,20 +93,23 @@ export async function POST(req: Request) {
       Status: body.status || 'Pending',
       PaymentMethod: body.paymentMethod || 'Cash',
       PaymentStatus: paymentStatus,
-      Price: body.price !== undefined ? body.price : 0,
-      Days: body.days !== undefined ? body.days : 1,
-      Discount: body.discount !== undefined ? body.discount : 0,
+      Price: price,
+      Days: days,
+      Discount: discount,
       AdvancePaid: advancePaid,
       AdvanceDate: advanceDate,
       ConsumedAmount: body.consumedAmount || 0,
     });
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, id: bookingId });
   } catch (e: any) {
     return NextResponse.json({ success: false, error: e.message }, { status: 500 });
   }
 }
 
 export async function PUT(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await req.json();
     const sheet = await getSheet('Bookings');
@@ -116,6 +144,9 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const url = new URL(req.url);
     const id = url.searchParams.get('id');

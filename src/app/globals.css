@@ -1,16 +1,20 @@
 @import "tailwindcss";
 
 @theme {
-  /* Renamed colors keeping old variable names to avoid massive refactoring:
-     'navy' is now Black, 'gold' is now Yellow */
-  --color-navy: #111111; 
-  --color-navy-light: #222222;
-  --color-navy-dark: #000000;
-  
-  --color-gold: #fbbf24; /* Yellow */
-  --color-gold-light: #fcd34d;
-  --color-gold-dark: #d97706;
-  
+  /* Luxury hospitality palette anchored to the Hollywood Hotel emblem */
+  --color-navy: #11110f;
+  --color-navy-light: #1e1d1a;
+  --color-navy-dark: #090908;
+
+  --color-cream: #faf8f4;
+  --color-stone-warm: #f2ede4;
+  --color-obsidian: #11110f;
+  --color-emerald-deep: #143326;
+
+  --color-gold: #d4a441;
+  --color-gold-light: #e6bc63;
+  --color-gold-dark: #a67c24;
+
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-heading: var(--font-playfair), ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
 
@@ -19,8 +23,8 @@
 }
 
 :root {
-  --background: #ffffff;
-  --foreground: #111111;
+  --background: #faf8f4;
+  --foreground: #11110f;
 }
 
 body {
@@ -30,6 +34,11 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background-color: #d4a441;
+  color: #11110f;
 }
 
 /* Base headings */
@@ -47,22 +56,34 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .glass-panel {
-  background: rgba(255, 255, 255, 0.7);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(250, 248, 244, 0.78);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(17, 17, 15, 0.08);
 }
 
-@media (prefers-color-scheme: dark) {
-  .glass-panel {
-    background: rgba(15, 23, 42, 0.7);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-  }
+.glass-dark {
+  background: rgba(17, 17, 15, 0.56);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 @keyframes shimmer {
   100% {
     transform: translateX(100%);
+  }
+}
+
+a,
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (display-mode: standalone) {
+  html,
+  body {
+    overscroll-behavior-y: none;
   }
 }
 

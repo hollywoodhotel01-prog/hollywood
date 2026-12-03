@@ -1,7 +1,21 @@
 import { NextResponse } from 'next/server';
 import { getSheet } from '@/lib/googleSheets';
+import { requireStaff } from '@/lib/apiAuth';
 
-export async function GET() {
+function csvCell(value: unknown): string {
+  const str = String(value ?? '');
+  const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${neutralized.replace(/"/g, '""')}"`;
+}
+
+function csvRow(cells: unknown[]): string {
+  return cells.map(csvCell).join(',') + '\n';
+}
+
+export async function GET(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const [bookingsSheet, eventsSheet, expensesSheet, otherRevenuesSheet] = await Promise.all([
       getSheet('Bookings'),
@@ -44,7 +58,7 @@ export async function GET() {
         const guestName = row.get('GuestName') || '';
         const amount = row.get('Amount') || '0';
         const adv = row.get('AdvancePaid') || (row.get('PaymentStatus') === 'Full Paid' ? amount : '0');
-        csv += `"${checkIn}","Revenue","Room Booking","${roomType} - ${guestName} (Advance: RWF ${adv})","${amount}"\n`;
+        csv += csvRow([checkIn, 'Revenue', 'Room Booking', `${roomType} - ${guestName} (Advance: RWF ${adv})`, amount]);
       }
     });
 
@@ -54,7 +68,7 @@ export async function GET() {
       const guestName = row.get('GuestName') || '';
       const amount = row.get('TotalAmount') || '0';
       const notes = row.get('Notes') || 'Customer Advance Deposit';
-      csv += `"${date}","Advance Deposit","Customer Advance","${guestName} - ${notes}","${amount}"\n`;
+      csv += csvRow([date, 'Advance Deposit', 'Customer Advance', `${guestName} - ${notes}`, amount]);
     });
 
     // Sauna Sessions (Revenues)
@@ -64,7 +78,7 @@ export async function GET() {
         const sessionType = row.get('SessionType') || 'Sauna';
         const guestName = row.get('GuestName') || '';
         const amount = row.get('Amount') || row.get('Price') || '0';
-        csv += `"${date}","Revenue","Sauna & Spa","${sessionType} - ${guestName}","${amount}"\n`;
+        csv += csvRow([date, 'Revenue', 'Sauna & Spa', `${sessionType} - ${guestName}`, amount]);
       }
     });
 
@@ -75,7 +89,7 @@ export async function GET() {
         const eventType = row.get('EventType') || '';
         const contact = row.get('ContactName') || '';
         const amount = row.get('Amount') || '0';
-        csv += `"${date}","Revenue","Conference/Event","${eventType} - ${contact}","${amount}"\n`;
+        csv += csvRow([date, 'Revenue', 'Conference/Event', `${eventType} - ${contact}`, amount]);
       }
     });
 
@@ -87,7 +101,7 @@ export async function GET() {
       const source = row.get('Source') || '';
       const desc = row.get('Description') || '';
       const amount = row.get('Amount') || '0';
-      csv += `"${dateStr}","Revenue","${source}","${desc}","${amount}"\n`;
+      csv += csvRow([dateStr, 'Revenue', source, desc, amount]);
     });
 
     // Expenses (Expenditures)
@@ -97,7 +111,7 @@ export async function GET() {
       const category = row.get('Category') || '';
       const desc = row.get('Description') || '';
       const amount = row.get('Amount') || '0';
-      csv += `"${dateStr}","Expense","${category}","${desc}","${amount}"\n`;
+      csv += csvRow([dateStr, 'Expense', category, desc, amount]);
     });
 
 

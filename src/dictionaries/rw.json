@@ -2,7 +2,7 @@
   "navigation": {
     "home": "Ahabanza",
     "rooms": "Ibyumba",
-    "tour": "Tour",
+    "tour": "Sura Hoteli",
     "dining": "Amafunguro",
     "wellness": "Ibikorwaremezo",
     "facilities": "Ibikorwaremezo",
@@ -12,37 +12,37 @@
     "dashboard": "Ubuyobozi"
   },
   "home": {
-    "welcome": "HOTELI YA MBERE I NYAGATARE • MU NTARA Y'IBURASIRAZUBA, RWANDA",
-    "heroTitle": "HOLLYWOOD HOTEL",
-    "heroSubtitle": "Hoteli ya mbere i Nyagatare (best hotel in Nyagatare) n'icyitegererezo mu mahoteli yo mu Ntara y'Iburasirazuba — ku Muhanda wa Kagitumba, Rwimiyaga, hafi ya Pariki y'Akagera.",
-    "heroBadge": "Hoteli ya Mbere i Nyagatare • Intara y'Iburasirazuba • 4.9 ★",
-    "heroLocationTag": "Kagitumba Road • Rwimiyaga • Nyagatare • Intara y'Iburasirazuba",
-    "bookSuite": "Bookinga",
+    "welcome": "RWIMIYAGA · RWANDA",
+    "heroTitle": "Hollywood Hotel",
+    "heroSubtitle": "Ubwiza butuje mu Burasirazuba.",
+    "heroBadge": "Rwimiyaga · Rwanda",
+    "heroLocationTag": "Kagitumba Road · Rwimiyaga",
+    "bookSuite": "Saba Icyumba",
     "planEvent": "Twandikire",
     "facilities": {
-      "luxurySuites": "Ibyumba byiza cyane",
-      "grandBallroom": "Salle Nini",
+      "luxurySuites": "Ibyumba Byiza",
+      "grandBallroom": "Ihema Rinini",
       "fineDining": "Amafunguro Meza",
       "rooftopLounge": "Hollywood Bar",
-      "poolSpa": "Pisine & Spa",
-      "primeLocation": "Ahantu heza mu mujyi"
+      "poolSpa": "Sawuna & Gym",
+      "primeLocation": "Ubusitani Bwiza"
     },
     "why": {
-      "label": "Abo Turi Bo • Hoteli ya Mbere i Nyagatare & Mu Ntara y'Iburasirazuba",
-      "titleLine1": "Hoteli ya Mbere i Nyagatare",
-      "titleLine2": "& Ikitegererezo mu Burasirazuba",
-      "locationLabel": "Aho Duherereye i Nyagatare & mu Ntara y'Iburasirazuba",
-      "location": "Kagitumba Road, Rwimiyaga, Nyagatare District, Eastern Province, Rwanda",
-      "locationDirections": "Kureba Ikarita",
-      "description": "Iherereye ku Muhanda wa Kagitumba i Rwimiyaga mu Karere ka Nyagatare, Hollywood Hotel ni yo hoteli ya mbere i Nyagatare (best hotel in Nyagatare) kandi iyoboye mu Ntara y'Iburasirazuba, ibahuza n'ibyumba 100+ byiza, salle z'inama, Hollywood Bar, amafunguro na spa byose bikoranywe ubunyamwuga n'urugwiro bya Kinyarwanda.",
-      "exploreSuites": "Sura ibyumba byacu"
+      "label": "Aho Kuruhukira",
+      "titleLine1": "Ubwiza Buhura",
+      "titleLine2": "n'Umutuzo.",
+      "locationLabel": "Aderesi",
+      "location": "Kagitumba Road, Rwimiyaga, Rwanda",
+      "locationDirections": "Ikarita",
+      "description": "Ibyumba bigezweho, ubusitani butoshye n'urugwiro rwa Kinyarwanda mu mutuzo wuzuye.",
+      "exploreSuites": "Sura hoteli"
     },
     "accommodations": {
-      "label": "Aho Kurara Hacu",
-      "title": "Ibyumba",
-      "description": "Reba ibyumba byacu bihebuje, byateguranwe ubuhanga buhanitse kandi bituma ugubwa neza",
+      "label": "Ibyumba",
+      "title": "Ibyumba & Suites",
+      "description": "Ibyiciro bine by'ibyumba biteguye ku rwego ruhanitse.",
       "perNight": "/ ijoro",
-      "reserveNow": "Saba Icyumba Ubu",
+      "reserveNow": "Saba Icyumba",
       "featuredRooms": [
         {
           "name": "Icyumba cya Deluxe",
@@ -96,19 +96,19 @@
       ]
     },
     "cta": {
-      "title": "Witeguye Kuba Muri Hollywood?",
-      "description": "Fata umwanya wawe uyu munsi winjire mu isi aho buri kantu gateguriwe kugushimisha.",
-      "button": "Saba Umwanya Wawe Ubu"
+      "title": "Ikaze Muri Hollywood.",
+      "description": "Kagitumba Road · Rwimiyaga, Rwanda",
+      "button": "Saba Icyumba"
     },
     "conferenceSection": {
-      "title": "Inama, Ubukwe n'Ibirori",
-      "description": "Tegurira inama cyangwa ibirori byawe mu bibanza byacu by'akataraboneka. Yaba inama zikomeye mu cyumba kigezweho cyangwa ubukwe n'ibirori by'umunezero mu ihema rinini (Tent) rigezweho riri mu busitani.",
-      "explore": "Sura Ibyumba n'Ihema ry'Ibirori"
+      "title": "Ibirori n'Inama",
+      "description": "Ubukwe mu busitani. Inama z'icyubahiro.",
+      "explore": "Saba Umwanya"
     },
     "wellnessSection": {
-      "title": "Kuruhuka",
-      "description": "Komeza gahunda yawe yo kwita ku buzima bwiza mu nzu yacu y'imyitozo (Gym) igezweho kandi yuzuye ibikoresho. Uhasanga ibikoresho by'ikoranabuhanga rigezweho byo kongera imbaraga no gutuma amaraso atembera neza",
-      "explore": "Reba Ibikorwa"
+      "title": "Kuruhuka Byuzuye.",
+      "description": "Ubusitani, Hollywood Bar, sawuna na gym igezweho.",
+      "explore": "Reba Byose"
     },
     "easternProvinceHub": {
       "badge": "Hoteli ya Mbere i Nyagatare • Ihuriro ry'Intara y'Iburasirazuba",
@@ -189,7 +189,7 @@
         },
         {
           "question": "Ni ayahe moko y'ibyumba n'ibiciro Hollywood Hotel itanga mu Ntara y'Iburasirazuba?",
-          "answer": "Dutanga ibyiciro bine by'ibyumba bifite ibiciro bisobanutse mu mafaranga y'u Rwanda: Standard (kuva kuri 50,000 RWF/ijoro), Superior (kuva kuri 80,000 RWF/ijoro), Deluxe ifite balcony n'ibiro (kuva kuri 120,000 RWF/ijoro), na Executive Suite (kuva kuri 200,000 RWF/ijoro), byose birimo Wi-Fi yihuta na serivisi ya 24/7."
+          "answer": "Dutanga ibyiciro bine by'ibyumba bifite ibiciro bisobanutse mu mafaranga y'u Rwanda bishyirwaho na Reception: Standard, Superior, Deluxe ifite balcony n'ibiro, na Executive Suite — byose birimo Wi-Fi yihuta na serivisi ya 24/7. Reba ibiciro bigezweho ku rupapuro rw'Ibyumba cyangwa ukoreshe uburyo bwo gufata icyumba."
         },
         {
           "question": "Ese Hollywood Hotel yakira inama, ibirori n'ubukwe mu Ntara y'Iburasirazuba?",
@@ -241,6 +241,7 @@
     "inHouseGuests": "Abashyitsi Bahari",
     "revenueConfirmed": "Inyungu (Yemejwe)",
     "conferenceBookings": "Inama Zasabwe",
+    "events": "Ibirori Biri Imbere",
     "quickAccess": "Ibyihuse",
     "cashierPosReport": "Raporo y'Umucungamari",
     "uploadDailyReport": "Ohereza raporo ya buri munsi",

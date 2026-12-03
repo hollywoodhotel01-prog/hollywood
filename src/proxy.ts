@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
-let locales = ["en", "rw"];
-let defaultLocale = "en";
+const locales = ["en", "rw"];
+const defaultLocale = "en";
 
 export function proxy(request: NextRequest) {
   // Check if there is any supported locale in the pathname

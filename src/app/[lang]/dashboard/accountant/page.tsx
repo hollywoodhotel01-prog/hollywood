@@ -174,10 +174,10 @@ export default function AccountantDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filteredBookings.map((b) => {
+                {filteredBookings.map((b, idx) => {
                   const adv = b.advancePaid !== undefined ? b.advancePaid : (b.paymentStatus === "Full Paid" ? b.amount : 0);
                   return (
-                    <tr key={b.id} className="hover:bg-gold/5 transition-colors">
+                    <tr key={`${b.id}-${idx}`} className="hover:bg-gold/5 transition-colors">
                       <td className="px-6 py-4 font-bold text-gray-500 text-xs">
                         {b.advanceDate || b.checkIn}
                         <span className="block text-[10px] text-gray-400 font-normal">{b.days} night(s)</span>

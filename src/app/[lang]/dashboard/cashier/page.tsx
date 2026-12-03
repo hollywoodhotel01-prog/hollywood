@@ -10,6 +10,7 @@ import {
   Flame, CreditCard
 } from "lucide-react";
 import { useHotel } from "@/context/HotelContext";
+import { authFetch } from "@/lib/authFetch";
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -152,8 +153,9 @@ export default function CashierDashboardPage() {
   const [expandedPastEntry, setExpandedPastEntry] = useState<string | null>(null);
 
   // hotel context for service payments (e.g. sauna) & offline history
-  const { saunaBookings, updateSaunaBooking, dailySalesHistory } = useHotel();
+  const { saunaBookings, updateSaunaBooking, dailySalesHistory, firebaseUser } = useHotel();
   const [saunaUpdatingId, setSaunaUpdatingId] = useState<string | null>(null);
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
 
   const handleMarkSaunaPaid = async (booking: any) => {
     setSaunaUpdatingId(booking.id);
@@ -188,7 +190,7 @@ export default function CashierDashboardPage() {
           ? new URLSearchParams(window.location.search).get("date")
           : null;
 
-        const res = await fetch("/api/reports/history");
+        const res = await authFetch("/api/reports/history");
         const data = await safeJson(res);
         if (data.success) {
           const loadedEntries: DailyEntry[] = [...(data.entries || [])].reverse();
@@ -258,7 +260,7 @@ export default function CashierDashboardPage() {
       }
     }
     load();
-  }, []);
+  }, [firebaseUser, refreshTrigger]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -274,7 +276,7 @@ export default function CashierDashboardPage() {
     formData.append("file", file);
 
     try {
-      const res = await fetch("/api/reports/upload", { method: "POST", body: formData });
+      const res = await authFetch("/api/reports/upload", { method: "POST", body: formData });
       const data = await safeJson(res);
 
       if (data.success && data.report) {
@@ -284,7 +286,7 @@ export default function CashierDashboardPage() {
         setShowUploadBox(false); // Hide upload box on success to showcase the report
 
         // refresh history after successful upload
-        const hRes = await fetch("/api/reports/history");
+        const hRes = await authFetch("/api/reports/history");
         const hData = await safeJson(hRes);
 
         if (hData.success) {
@@ -381,6 +383,19 @@ export default function CashierDashboardPage() {
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap print:hidden">
+          <button
+            onClick={() => {
+              setHistoryLoading(true);
+              setHistoryError(null);
+              setRefreshTrigger((c) => c + 1);
+            }}
+            className="flex items-center gap-2 px-3.5 py-2.5 bg-white border border-gray-200 hover:border-black text-black rounded-xl font-bold text-sm transition-colors shadow-xs cursor-pointer"
+            title="Refresh POS reports"
+          >
+            <RefreshCw size={15} className={historyLoading ? "animate-spin" : ""} />
+            <span className="hidden sm:inline">Refresh</span>
+          </button>
+
           {r && (
             <button
               onClick={handlePrint}
@@ -795,7 +810,14 @@ export default function CashierDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {saunaBookings.slice(0, 10).map((s) => (
+                  {[...saunaBookings]
+                    .sort((a, b) => {
+                      const aUnpaid = a.status === "Confirmed" && a.paymentStatus !== "Full Paid" ? 0 : 1;
+                      const bUnpaid = b.status === "Confirmed" && b.paymentStatus !== "Full Paid" ? 0 : 1;
+                      return aUnpaid - bUnpaid;
+                    })
+                    .slice(0, 15)
+                    .map((s) => (
                     <tr key={s.id} className="hover:bg-amber-50/30 transition-colors">
                       <td className="px-5 py-3.5 font-medium text-gray-700 whitespace-nowrap text-xs">
                         {s.date} <span className="text-gray-400 block font-normal">{s.timeSlot}</span>

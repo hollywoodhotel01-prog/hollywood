@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useFinance } from "@/context/FinanceContext";
-import { Invoice, InvoiceStatus } from "@/types/finance";
+import { Invoice, InvoiceStatus, Receipt as FinanceReceipt } from "@/types/finance";
 import { formatCurrency } from "@/lib/financeCalculations";
 import InvoiceModal from "@/components/finance/InvoiceModal";
 import ReceiptModal from "@/components/finance/ReceiptModal";
@@ -37,6 +37,8 @@ export default function InvoicesPage() {
 
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [selectedInvoiceForPrint, setSelectedInvoiceForPrint] = useState<Invoice | null>(null);
+  const [selectedReceiptForPrint, setSelectedReceiptForPrint] = useState<FinanceReceipt | null>(null);
+  const [printDocType, setPrintDocType] = useState<"invoice" | "receipt">("invoice");
 
   // Financial KPI Calculations
   const totalInvoiced = invoices
@@ -87,7 +89,9 @@ export default function InvoicesPage() {
   };
 
   const handleOpenPrint = (inv: Invoice) => {
+    setSelectedReceiptForPrint(null);
     setSelectedInvoiceForPrint(inv);
+    setPrintDocType("invoice");
     setIsPrintModalOpen(true);
   };
 
@@ -203,6 +207,7 @@ export default function InvoicesPage() {
                 { id: "PAID", label: "Fully Paid" },
                 { id: "OVERDUE", label: "Overdue" },
                 { id: "DRAFT", label: "Drafts" },
+                { id: "CANCELLED", label: "Cancelled" },
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -395,6 +400,9 @@ export default function InvoicesPage() {
         targetInvoice={targetInvoiceForPayment}
         onReceiptGenerated={(newRec) => {
           // Open the receipt print modal right after creation!
+          setSelectedInvoiceForPrint(null);
+          setSelectedReceiptForPrint(newRec);
+          setPrintDocType("receipt");
           setIsPrintModalOpen(true);
         }}
       />
@@ -402,8 +410,9 @@ export default function InvoicesPage() {
       <PrintableDocumentModal
         isOpen={isPrintModalOpen}
         onClose={() => setIsPrintModalOpen(false)}
-        type="invoice"
+        type={printDocType}
         invoice={selectedInvoiceForPrint}
+        receipt={selectedReceiptForPrint}
       />
     </>
   );

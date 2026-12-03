@@ -4,9 +4,10 @@ import { useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
-import { LayoutDashboard, Calendar, BedDouble, DollarSign, Users, ClipboardList, LogOut, CreditCard, X, FileText, Receipt, KeyRound, LineChart, PieChart } from "lucide-react";
+import { LayoutDashboard, Calendar, BedDouble, DollarSign, Users, ClipboardList, LogOut, CreditCard, X, FileText, Receipt, KeyRound, LineChart, PieChart, Smartphone } from "lucide-react";
 import { useHotel } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
+import { usePwaInstall } from "@/context/PwaInstallContext";
 
 interface ControlSidebarProps {
   isOpen?: boolean;
@@ -18,6 +19,7 @@ export default function ControlSidebar({ isOpen = false, onClose }: ControlSideb
   const router = useRouter();
   const { currentUser, logout, bookings, conferenceBookings, saunaBookings } = useHotel();
   const { lang, dict } = useLanguage();
+  const { mounted: pwaMounted, isInstalled, triggerInstall } = usePwaInstall();
   const d = dict.dashboard;
   
   const pendingCount =
@@ -36,6 +38,8 @@ export default function ControlSidebar({ isOpen = false, onClose }: ControlSideb
     { name: d.cashier, href: `/${lang}/dashboard/cashier`, icon: CreditCard },
     { name: d.receptionist, href: `/${lang}/dashboard/receptionist`, icon: ClipboardList },
     { name: d.dailyFinance, href: `/${lang}/dashboard/finance`, icon: LineChart },
+    { name: d.invoices, href: `/${lang}/dashboard/invoices`, icon: FileText },
+    { name: d.receipts, href: `/${lang}/dashboard/receipts`, icon: Receipt },
     { name: d.reports, href: `/${lang}/dashboard/reports`, icon: PieChart },
   ];
 
@@ -56,6 +60,7 @@ export default function ControlSidebar({ isOpen = false, onClose }: ControlSideb
     { name: d.dailyFinance, href: `/${lang}/dashboard/finance`, icon: LineChart },
     { name: d.reports, href: `/${lang}/dashboard/reports`, icon: PieChart },
     { name: d.allBookings, href: `/${lang}/dashboard/bookings`, icon: Calendar },
+    { name: d.cashier, href: `/${lang}/dashboard/cashier`, icon: CreditCard },
     { name: d.invoices, href: `/${lang}/dashboard/invoices`, icon: FileText },
     { name: d.receipts, href: `/${lang}/dashboard/receipts`, icon: Receipt },
   ];
@@ -175,8 +180,21 @@ export default function ControlSidebar({ isOpen = false, onClose }: ControlSideb
         </div>
       </div>
 
-      {/* Change Password + Logout Footer */}
+      {/* Install App + Change Password + Logout Footer */}
       <div className="p-5 border-t border-white/10 bg-black space-y-2.5">
+        {pwaMounted && !isInstalled && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose?.();
+              void triggerInstall();
+            }}
+            className="w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-sm text-gold bg-gold/10 border border-gold/30 hover:bg-gold/20 hover:border-gold/50 transition-all shadow-sm cursor-pointer"
+          >
+            <Smartphone size={18} className="text-gold" />
+            <span>{lang === "rw" ? "Shyiraho App y'Abakozi" : "Install Staff App"}</span>
+          </button>
+        )}
         {currentUser && (
           <Link
             href={changePasswordHref}

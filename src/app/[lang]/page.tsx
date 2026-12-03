@@ -101,7 +101,7 @@ export default async function Home({ params }: { params: Promise<{ lang: string 
     },
     {
       question: "What room categories and prices does Hollywood Hotel offer in Eastern Province?",
-      answer: "We offer four luxury room classes with transparent RWF rates: Standard Rooms (from 50,000 RWF/night), Superior Sky-View Rooms (from 80,000 RWF/night), Deluxe Balcony & Office Rooms (from 120,000 RWF/night), and Executive VIP Suites (from 200,000 RWF/night), all including high-speed Wi-Fi and 24/7 concierge care."
+      answer: "We offer four luxury room classes with transparent RWF rates set directly by our reception desk: Standard Rooms, Superior Sky-View Rooms, Deluxe Balcony & Office Rooms, and Executive VIP Suites — all including high-speed Wi-Fi and 24/7 concierge care. View live nightly rates on our Rooms or Booking page."
     },
     {
       question: "Does Hollywood Hotel host conferences, government summits, and weddings in Eastern Province?",
@@ -113,24 +113,65 @@ export default async function Home({ params }: { params: Promise<{ lang: string 
     }
   ];
 
-  const homeFaqJsonLd = {
+  const homeStructuredData = {
     "@context": "https://schema.org",
-    "@type": "FAQPage",
-    "mainEntity": faqItems.map((item: { question: string; answer: string }) => ({
-      "@type": "Question",
-      "name": item.question,
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": item.answer,
+    "@graph": [
+      {
+        "@type": "FAQPage",
+        "@id": `https://hollywoodhotel.rw/${lang}#faq`,
+        "mainEntity": faqItems.map((item: { question: string; answer: string }) => ({
+          "@type": "Question",
+          "name": item.question,
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": item.answer,
+          },
+        })),
       },
-    })),
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Hollywood Hotel Rwanda",
+            "item": `https://hollywoodhotel.rw/${lang}`,
+          },
+        ],
+      },
+      {
+        "@type": "ImageGallery",
+        "name": "Hollywood Hotel — Nyagatare & Eastern Province Luxury Photography",
+        "description": "Architectural twilight views, executive suites, botanical gardens, Hollywood Bar, wedding marquee, conference hall, cedar sauna, and wellness studio on Kagitumba Road, Rwimiyaga, Nyagatare, Eastern Province, Rwanda.",
+        "image": [
+          "https://hollywoodhotel.rw/evening.webp",
+          "https://hollywoodhotel.rw/night.webp",
+          "https://hollywoodhotel.rw/hero.webp",
+          "https://hollywoodhotel.rw/front.webp",
+          "https://hollywoodhotel.rw/hollywood-bar.webp",
+          "https://hollywoodhotel.rw/spring.webp",
+          "https://hollywoodhotel.rw/vip.webp",
+          "https://hollywoodhotel.rw/bed.webp",
+          "https://hollywoodhotel.rw/lux.webp",
+          "https://hollywoodhotel.rw/sta.webp",
+          "https://hollywoodhotel.rw/garden.webp",
+          "https://hollywoodhotel.rw/bar.webp",
+          "https://hollywoodhotel.rw/sauna.webp",
+          "https://hollywoodhotel.rw/gym.webp",
+          "https://hollywoodhotel.rw/weed.webp",
+          "https://hollywoodhotel.rw/salle.webp",
+        ],
+      },
+    ],
   };
 
   return (
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(homeFaqJsonLd) }}
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(homeStructuredData).replace(/</g, "\\u003c"),
+        }}
       />
       <HomePageClient lang={lang} dict={dict.home} />
     </>

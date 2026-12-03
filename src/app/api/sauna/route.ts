@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getOrCreateSheet } from '@/lib/googleSheets';
+import { requireStaff } from '@/lib/apiAuth';
 
 export const dynamic = 'force-dynamic';
 
@@ -87,7 +88,10 @@ async function getSaunaSheet() {
   return sheet;
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const sheet = await getSaunaSheet();
     const rows = await sheet.getRows();
@@ -111,34 +115,9 @@ export async function GET() {
       }))
       .filter((b: any) => b.id);
 
-    // If Google Sheet is empty but we have memory bookings, populate sheet
-    if (bookings.length === 0 && memorySaunaBookings.length > 0) {
-      for (const b of memorySaunaBookings) {
-        await sheet.addRow({
-          BookingID: b.id,
-          GuestName: b.guestName,
-          Phone: b.phone,
-          Date: b.date,
-          TimeSlot: b.timeSlot,
-          Guests: b.guests,
-          SessionType: b.sessionType,
-          Status: b.status,
-          Price: b.price,
-          Amount: b.amount,
-          PaymentMethod: b.paymentMethod,
-          PaymentStatus: b.paymentStatus,
-          Notes: b.notes,
-          RoomNumber: b.roomNumber,
-          CreatedAt: b.createdAt,
-        });
-      }
-      return NextResponse.json({ success: true, bookings: memorySaunaBookings });
-    }
-
     return NextResponse.json({ success: true, bookings });
   } catch (e: any) {
-    console.warn('Sauna GET fallback to memory:', e.message);
-    return NextResponse.json({ success: true, bookings: memorySaunaBookings });
+    return NextResponse.json({ success: false, error: e.message }, { status: 500 });
   }
 }
 
@@ -182,28 +161,24 @@ export async function POST(req: Request) {
     // Update in-memory fallback
     memorySaunaBookings = [newBooking, ...memorySaunaBookings.filter(b => b.id !== bookingId)];
 
-    try {
-      const sheet = await getSaunaSheet();
-      await sheet.addRow({
-        BookingID: newBooking.id,
-        GuestName: newBooking.guestName,
-        Phone: newBooking.phone,
-        Date: newBooking.date,
-        TimeSlot: newBooking.timeSlot,
-        Guests: newBooking.guests,
-        SessionType: newBooking.sessionType,
-        Status: newBooking.status,
-        Price: newBooking.price,
-        Amount: newBooking.amount,
-        PaymentMethod: newBooking.paymentMethod,
-        PaymentStatus: newBooking.paymentStatus,
-        Notes: newBooking.notes,
-        RoomNumber: newBooking.roomNumber,
-        CreatedAt: newBooking.createdAt,
-      });
-    } catch (sheetErr: any) {
-      console.warn('Sauna POST sheet write warning:', sheetErr.message);
-    }
+    const sheet = await getSaunaSheet();
+    await sheet.addRow({
+      BookingID: newBooking.id,
+      GuestName: newBooking.guestName,
+      Phone: newBooking.phone,
+      Date: newBooking.date,
+      TimeSlot: newBooking.timeSlot,
+      Guests: newBooking.guests,
+      SessionType: newBooking.sessionType,
+      Status: newBooking.status,
+      Price: newBooking.price,
+      Amount: newBooking.amount,
+      PaymentMethod: newBooking.paymentMethod,
+      PaymentStatus: newBooking.paymentStatus,
+      Notes: newBooking.notes,
+      RoomNumber: newBooking.roomNumber,
+      CreatedAt: newBooking.createdAt,
+    });
 
     return NextResponse.json({ success: true, booking: newBooking });
   } catch (e: any) {
@@ -212,6 +187,9 @@ export async function POST(req: Request) {
 }
 
 export async function PUT(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await req.json();
     if (!body.id) {
@@ -221,29 +199,26 @@ export async function PUT(req: Request) {
     // Update memory
     memorySaunaBookings = memorySaunaBookings.map(b => b.id === body.id ? { ...b, ...body } : b);
 
-    try {
-      const sheet = await getSaunaSheet();
-      const rows = await sheet.getRows();
-      const row = rows.find((r: any) => r.get('BookingID') === body.id);
-      if (row) {
-        if (body.guestName !== undefined) row.set('GuestName', body.guestName);
-        if (body.phone !== undefined) row.set('Phone', body.phone);
-        if (body.date !== undefined) row.set('Date', body.date);
-        if (body.timeSlot !== undefined) row.set('TimeSlot', body.timeSlot);
-        if (body.guests !== undefined) row.set('Guests', body.guests);
-        if (body.sessionType !== undefined) row.set('SessionType', body.sessionType);
-        if (body.status !== undefined) row.set('Status', body.status);
-        if (body.price !== undefined) row.set('Price', body.price);
-        if (body.amount !== undefined) row.set('Amount', body.amount);
-        if (body.paymentMethod !== undefined) row.set('PaymentMethod', body.paymentMethod);
-        if (body.paymentStatus !== undefined) row.set('PaymentStatus', body.paymentStatus);
-        if (body.notes !== undefined) row.set('Notes', body.notes);
-        if (body.roomNumber !== undefined) row.set('RoomNumber', body.roomNumber);
-        await row.save();
-      }
-    } catch (sheetErr: any) {
-      console.warn('Sauna PUT sheet update warning:', sheetErr.message);
+    const sheet = await getSaunaSheet();
+    const rows = await sheet.getRows();
+    const row = rows.find((r: any) => r.get('BookingID') === body.id);
+    if (!row) {
+      return NextResponse.json({ success: false, error: 'Sauna booking not found' }, { status: 404 });
     }
+    if (body.guestName !== undefined) row.set('GuestName', body.guestName);
+    if (body.phone !== undefined) row.set('Phone', body.phone);
+    if (body.date !== undefined) row.set('Date', body.date);
+    if (body.timeSlot !== undefined) row.set('TimeSlot', body.timeSlot);
+    if (body.guests !== undefined) row.set('Guests', body.guests);
+    if (body.sessionType !== undefined) row.set('SessionType', body.sessionType);
+    if (body.status !== undefined) row.set('Status', body.status);
+    if (body.price !== undefined) row.set('Price', body.price);
+    if (body.amount !== undefined) row.set('Amount', body.amount);
+    if (body.paymentMethod !== undefined) row.set('PaymentMethod', body.paymentMethod);
+    if (body.paymentStatus !== undefined) row.set('PaymentStatus', body.paymentStatus);
+    if (body.notes !== undefined) row.set('Notes', body.notes);
+    if (body.roomNumber !== undefined) row.set('RoomNumber', body.roomNumber);
+    await row.save();
 
     return NextResponse.json({ success: true });
   } catch (e: any) {
@@ -252,6 +227,9 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  const auth = await requireStaff(req);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const url = new URL(req.url);
     const id = url.searchParams.get('id');
@@ -261,15 +239,11 @@ export async function DELETE(req: Request) {
 
     memorySaunaBookings = memorySaunaBookings.filter(b => b.id !== id);
 
-    try {
-      const sheet = await getSaunaSheet();
-      const rows = await sheet.getRows();
-      const row = rows.find((r: any) => r.get('BookingID') === id);
-      if (row) {
-        await row.delete();
-      }
-    } catch (sheetErr: any) {
-      console.warn('Sauna DELETE sheet warning:', sheetErr.message);
+    const sheet = await getSaunaSheet();
+    const rows = await sheet.getRows();
+    const row = rows.find((r: any) => r.get('BookingID') === id);
+    if (row) {
+      await row.delete();
     }
 
     return NextResponse.json({ success: true });

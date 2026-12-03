@@ -3,16 +3,21 @@ import { Inter, Playfair_Display } from "next/font/google";
 import "../globals.css";
 
 export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
   themeColor: "#0B0B0B",
   colorScheme: "dark light",
 };
 import { BookingProvider } from "@/context/BookingContext";
 import { FinanceProvider } from "@/context/FinanceContext";
 import { LanguageProvider } from "@/context/LanguageContext";
+import { PwaInstallProvider } from "@/context/PwaInstallContext";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 import OfflineSyncBanner from "@/components/OfflineSyncBanner";
+import PwaInstallPrompt from "@/components/PwaInstallPrompt";
 import { getDictionary, Locale } from "@/dictionaries";
 
 const inter = Inter({
@@ -24,6 +29,8 @@ const inter = Inter({
 const playfair = Playfair_Display({
   variable: "--font-playfair",
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  style: ["normal", "italic"],
   display: "swap",
 });
 
@@ -152,6 +159,19 @@ export async function generateMetadata({
       ],
     },
     manifest: "/manifest.webmanifest",
+    appleWebApp: {
+      capable: true,
+      title: "Hollywood Hotel",
+      statusBarStyle: "black",
+    },
+    other: {
+      "apple-mobile-web-app-capable": "yes",
+      "mobile-web-app-capable": "yes",
+      "geo.region": "RW-02",
+      "geo.placename": "Rwimiyaga, Nyagatare District, Eastern Province, Rwanda",
+      "geo.position": "-1.45;30.43",
+      ICBM: "-1.45, 30.43",
+    },
   };
 }
 
@@ -183,11 +203,20 @@ export default async function RootLayout({
           "https://hollywoodhotel.rw/hero.webp",
           "https://hollywoodhotel.rw/night.webp",
           "https://hollywoodhotel.rw/evening.webp",
-          "https://hollywoodhotel.rw/reception.webp",
-          "https://hollywoodhotel.rw/bed.webp",
+          "https://hollywoodhotel.rw/front.webp",
           "https://hollywoodhotel.rw/hollywood-bar.webp",
+          "https://hollywoodhotel.rw/spring.webp",
+          "https://hollywoodhotel.rw/vip.webp",
+          "https://hollywoodhotel.rw/bed.webp",
+          "https://hollywoodhotel.rw/lux.webp",
+          "https://hollywoodhotel.rw/sta.webp",
+          "https://hollywoodhotel.rw/balcony.webp",
           "https://hollywoodhotel.rw/garden.webp",
-          "https://hollywoodhotel.rw/front.webp"
+          "https://hollywoodhotel.rw/weed.webp",
+          "https://hollywoodhotel.rw/salle.webp",
+          "https://hollywoodhotel.rw/sauna.webp",
+          "https://hollywoodhotel.rw/gym.webp",
+          "https://hollywoodhotel.rw/bar.webp"
         ],
         "description":
           "Flagship luxury hotel among hotels in Eastern Province, Rwanda, located on Kagitumba Road, Rwimiyaga, Nyagatare District. Offering 100+ luxury rooms & suites, conference & event halls, wedding marquee, Hollywood Bar, wellness spa, sauna, swimming pool, and seamless access to Akagera National Park, Gatsibo, Kayonza, and Kagitumba Border.",
@@ -262,7 +291,6 @@ export default async function RootLayout({
           {
             "@type": "Offer",
             "name": "Standard Room Stay",
-            "price": "50000",
             "priceCurrency": "RWF",
             "availability": "https://schema.org/InStock",
             "url": "https://hollywoodhotel.rw/en/book?room=Standard"
@@ -270,7 +298,6 @@ export default async function RootLayout({
           {
             "@type": "Offer",
             "name": "Superior Room Stay",
-            "price": "80000",
             "priceCurrency": "RWF",
             "availability": "https://schema.org/InStock",
             "url": "https://hollywoodhotel.rw/en/book?room=Superior"
@@ -278,7 +305,6 @@ export default async function RootLayout({
           {
             "@type": "Offer",
             "name": "Deluxe Room Stay",
-            "price": "120000",
             "priceCurrency": "RWF",
             "availability": "https://schema.org/InStock",
             "url": "https://hollywoodhotel.rw/en/book?room=Deluxe"
@@ -286,7 +312,6 @@ export default async function RootLayout({
           {
             "@type": "Offer",
             "name": "Executive Suite Stay",
-            "price": "200000",
             "priceCurrency": "RWF",
             "availability": "https://schema.org/InStock",
             "url": "https://hollywoodhotel.rw/en/book?room=Executive%20Suite"
@@ -364,9 +389,89 @@ export default async function RootLayout({
         "checkoutTime": "11:00",
         "starRating": {
           "@type": "Rating",
-          "ratingValue": "4.8",
+          "ratingValue": "4.9",
           "bestRating": "5",
         },
+        "review": [
+          {
+            "@type": "Review",
+            "author": { "@type": "Person", "name": "Jean-Paul R." },
+            "reviewRating": { "@type": "Rating", "ratingValue": "5", "bestRating": "5" },
+            "reviewBody": "Simply breathtaking. Hollywood Hotel redefines luxury — from the grand architecture to the twilight lounge, every detail is perfection."
+          },
+          {
+            "@type": "Review",
+            "author": { "@type": "Person", "name": "Marie Claire U." },
+            "reviewRating": { "@type": "Rating", "ratingValue": "5", "bestRating": "5" },
+            "reviewBody": "We hosted our annual gala in the Grand Venue. The team was exceptional and the catering was world-class."
+          },
+          {
+            "@type": "Review",
+            "author": { "@type": "Person", "name": "David K." },
+            "reviewRating": { "@type": "Rating", "ratingValue": "5", "bestRating": "5" },
+            "reviewBody": "The Executive Suite was unlike anything I have experienced in Eastern Province. The cedar sauna and morning serenity made it unforgettable."
+          }
+        ],
+      },
+      {
+        "@type": "EventVenue",
+        "@id": "https://hollywoodhotel.rw/#wedding-marquee",
+        "name": "Hollywood Hotel Grand Garden Wedding & Celebration Marquee",
+        "description": "500+ guest outdoor garden marquee venue on landscaped lawns in Rwimiyaga, Nyagatare, Eastern Province, Rwanda for weddings, galas, and milestone celebrations.",
+        "maximumAttendeeCapacity": 500,
+        "image": "https://hollywoodhotel.rw/weed.webp",
+        "url": "https://hollywoodhotel.rw/en/conference",
+        "isPartOf": { "@id": "https://hollywoodhotel.rw/#hotel" },
+        "address": {
+          "@type": "PostalAddress",
+          "streetAddress": "Kagitumba Road, Rwimiyaga",
+          "addressLocality": "Nyagatare District",
+          "addressRegion": "Eastern Province",
+          "addressCountry": "RW"
+        }
+      },
+      {
+        "@type": "EventVenue",
+        "@id": "https://hollywoodhotel.rw/#conference-hall",
+        "name": "Hollywood Hotel Executive Conference Hall",
+        "description": "150+ guest indoor corporate summit and seminar hall equipped with 4K screens, acoustic audio, and high-speed fiber Wi-Fi in Eastern Province, Rwanda.",
+        "maximumAttendeeCapacity": 150,
+        "image": "https://hollywoodhotel.rw/salle.webp",
+        "url": "https://hollywoodhotel.rw/en/conference",
+        "isPartOf": { "@id": "https://hollywoodhotel.rw/#hotel" },
+        "address": {
+          "@type": "PostalAddress",
+          "streetAddress": "Kagitumba Road, Rwimiyaga",
+          "addressLocality": "Nyagatare District",
+          "addressRegion": "Eastern Province",
+          "addressCountry": "RW"
+        }
+      },
+      {
+        "@type": "BarOrPub",
+        "@id": "https://hollywoodhotel.rw/#hollywood-bar",
+        "name": "Hollywood Bar & Fine Dining",
+        "description": "Curated spirits, twilight garden lounge, and gourmet Rwandan and international cuisine at Hollywood Hotel, Nyagatare.",
+        "image": [
+          "https://hollywoodhotel.rw/bar.webp",
+          "https://hollywoodhotel.rw/hollywood-bar.webp"
+        ],
+        "url": "https://hollywoodhotel.rw/en/dining",
+        "telephone": "+250788876479",
+        "servesCuisine": ["Rwandan", "Continental", "Grill", "Cocktails"],
+        "isPartOf": { "@id": "https://hollywoodhotel.rw/#hotel" }
+      },
+      {
+        "@type": "HealthClub",
+        "@id": "https://hollywoodhotel.rw/#wellness",
+        "name": "Hollywood Hotel Wellness Studio & Cedar Sauna",
+        "description": "Modern cardiovascular and strength gymnasium, massage chairs, and rich cedar-wood Finnish sauna in Rwimiyaga, Nyagatare.",
+        "image": [
+          "https://hollywoodhotel.rw/gym.webp",
+          "https://hollywoodhotel.rw/sauna.webp"
+        ],
+        "url": "https://hollywoodhotel.rw/en/sauna",
+        "isPartOf": { "@id": "https://hollywoodhotel.rw/#hotel" }
       },
       {
         "@type": "WebSite",
@@ -387,19 +492,6 @@ export default async function RootLayout({
       lang={lang}
       className={`${inter.variable} ${playfair.variable} h-full antialiased scroll-smooth`}
     >
-      <head>
-        <link rel="icon" href="/favicon.ico" sizes="any" />
-        <link rel="icon" type="image/png" sizes="32x32" href="/icon/favicon-32x32.png" />
-        <link rel="icon" type="image/png" sizes="16x16" href="/icon/favicon-16x16.png" />
-        <link rel="icon" type="image/png" sizes="192x192" href="/icon/android-chrome-192x192.png" />
-        <link rel="icon" type="image/png" sizes="512x512" href="/icon/android-chrome-512x512.png" />
-        <link rel="apple-touch-icon" sizes="180x180" href="/icon/apple-touch-icon.png" />
-        <link rel="apple-touch-icon-precomposed" sizes="180x180" href="/icon/apple-touch-icon.png" />
-        <link rel="manifest" href="/manifest.webmanifest" />
-        <meta name="apple-mobile-web-app-title" content="Hollywood Hotel" />
-        <meta name="application-name" content="Hollywood Hotel" />
-        <meta name="msapplication-TileColor" content="#0B0B0B" />
-      </head>
       <body className="flex min-h-full flex-col bg-background text-foreground">
         <script
           type="application/ld+json"
@@ -408,15 +500,18 @@ export default async function RootLayout({
           }}
         />
         <LanguageProvider lang={lang as Locale} dict={dict}>
-          <BookingProvider>
-            <FinanceProvider>
-              <ServiceWorkerRegister />
-              <Navbar lang={lang} dict={dict.navigation} />
-              <main className="flex-1">{children}</main>
-              <Footer lang={lang} dict={dict.navigation} />
-              <OfflineSyncBanner />
-            </FinanceProvider>
-          </BookingProvider>
+          <PwaInstallProvider>
+            <BookingProvider>
+              <FinanceProvider>
+                <ServiceWorkerRegister />
+                <Navbar lang={lang} dict={dict.navigation} />
+                <main className="flex-1">{children}</main>
+                <Footer lang={lang} dict={dict.navigation} />
+                <PwaInstallPrompt lang={lang} />
+                <OfflineSyncBanner />
+              </FinanceProvider>
+            </BookingProvider>
+          </PwaInstallProvider>
         </LanguageProvider>
       </body>
     </html>

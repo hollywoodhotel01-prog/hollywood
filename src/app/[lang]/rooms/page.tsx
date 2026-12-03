@@ -24,11 +24,11 @@ import {
 } from "lucide-react";
 import { useLanguage } from "@/context/LanguageContext";
 import { useHotel } from "@/context/HotelContext";
-import { ROOM_CATEGORIES, getCategoryPrice, RoomCategory } from "@/lib/roomCategories";
+import { ROOM_CATEGORIES, getCategoryPriceStatus } from "@/lib/roomCategories";
 
 export default function RoomsPage() {
   const { lang, dict } = useLanguage();
-  const { roomsData } = useHotel();
+  const { roomsData, roomsLoaded } = useHotel();
   const d = dict.rooms;
 
   const [activePhotoModal, setActivePhotoModal] = useState<{ url: string; title: string; tag: string } | null>(null);
@@ -127,7 +127,8 @@ export default function RoomsPage() {
 
           <div className="flex items-center gap-2 overflow-x-auto pb-2 no-scrollbar">
             {ROOM_CATEGORIES.map((room, idx) => {
-              const livePrice = getCategoryPrice(room.id, roomsData);
+              const priceStatus = getCategoryPriceStatus(room.id, roomsData);
+              const livePrice = !roomsLoaded ? room.defaultPrice : priceStatus.price;
               const isActive = activeRoomIndex === idx;
               return (
                 <button
@@ -145,7 +146,7 @@ export default function RoomsPage() {
                   </span>
                   <span>{room.name}</span>
                   <span className={`text-[10px] ml-1 font-semibold ${isActive ? "text-gold/90" : "text-gray-400"}`}>
-                    {(livePrice / 1000).toFixed(0)}k
+                    {livePrice !== null ? `${(livePrice / 1000).toFixed(0)}k` : "Ask"}
                   </span>
                 </button>
               );
@@ -159,7 +160,8 @@ export default function RoomsPage() {
           className="flex md:grid overflow-x-auto md:overflow-visible snap-x snap-mandatory md:snap-none gap-4 sm:gap-6 md:gap-16 pb-6 md:pb-0 -mx-4 px-4 sm:mx-0 sm:px-0 md:grid-cols-1 relative z-10 max-w-6xl mx-auto no-scrollbar scroll-smooth"
         >
           {ROOM_CATEGORIES.map((room, index) => {
-            const livePrice = getCategoryPrice(room.id, roomsData);
+            const priceStatus = getCategoryPriceStatus(room.id, roomsData);
+            const livePrice = !roomsLoaded ? room.defaultPrice : priceStatus.price;
             return (
               <motion.div
                 key={room.id}
@@ -229,10 +231,14 @@ export default function RoomsPage() {
 
                       <div className="text-right leading-none">
                         <span className="text-[10px] uppercase font-bold text-gray-400 block tracking-wider mb-0.5">Reception Rate</span>
-                        <div className="flex items-baseline gap-1">
-                          <span className="text-xl font-heading font-black text-black">RWF {livePrice.toLocaleString()}</span>
-                          <span className="text-xs text-gray-500 font-medium">{d.night || "/ night"}</span>
-                        </div>
+                        {livePrice !== null ? (
+                          <div className="flex items-baseline gap-1">
+                            <span className="text-xl font-heading font-black text-black">RWF {livePrice.toLocaleString()}</span>
+                            <span className="text-xs text-gray-500 font-medium">{d.night || "/ night"}</span>
+                          </div>
+                        ) : (
+                          <span className="text-sm font-black text-amber-700">Price on Request</span>
+                        )}
                       </div>
                     </div>
 
@@ -319,8 +325,10 @@ export default function RoomsPage() {
                       href={`/${lang}/book?room=${encodeURIComponent(room.name)}`}
                       className="group/btn relative overflow-hidden flex-1 inline-flex items-center justify-center bg-black text-white px-6 sm:px-8 py-3.5 sm:py-4 rounded-2xl font-bold transition-all hover:-translate-y-0.5 shadow-lg shadow-black/10 hover:shadow-xl hover:shadow-gold/20"
                     >
-                      <span className="relative z-10 flex items-center gap-2 font-black text-sm sm:text-base">
-                        Book {room.name} · RWF {livePrice.toLocaleString()}
+                      <span className="relative z-10 flex items-center gap-2 font-black text-sm sm:text-base group-hover/btn:text-black transition-colors">
+                        {livePrice !== null
+                          ? `Book ${room.name} · RWF ${livePrice.toLocaleString()}`
+                          : `Request ${room.name} · Contact Reception`}
                         <ArrowRight size={17} className="group-hover/btn:translate-x-1 transition-transform" />
                       </span>
                       <div className="absolute inset-0 h-full w-full bg-gold scale-x-0 group-hover/btn:scale-x-100 origin-left transition-transform duration-300 ease-out text-black" />

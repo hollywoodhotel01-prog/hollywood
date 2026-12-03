@@ -2,9 +2,10 @@
 
 import { useState, useEffect } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { Eye, EyeOff, AlertCircle, WifiOff } from "lucide-react";
+import { Eye, EyeOff, AlertCircle, WifiOff, ArrowRight } from "lucide-react";
 import { useHotel } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
 
@@ -17,7 +18,7 @@ const roleDashboard: Record<string, string> = {
 };
 
 export default function LoginPage() {
-  const { login } = useHotel();
+  const { login, currentUser } = useHotel();
   const { lang, dict } = useLanguage();
   const d = dict.login;
   const router = useRouter();
@@ -54,8 +55,12 @@ export default function LoginPage() {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes("invalid-credential") || msg.includes("wrong-password") || msg.includes("user-not-found")) {
         setError(d.invalidCredentials);
-      } else if (msg.includes("not a registered staff")) {
-        setError("This email is not a registered staff account.");
+      } else if (msg.includes("not registered as a staff account") || msg.includes("not a registered staff")) {
+        setError(
+          lang === "rw"
+            ? "Iyi imeyili ntabwo yanditse nka konti y'umukozi."
+            : "This email is not registered as a staff account."
+        );
       } else {
         setError(d.invalidCredentials);
       }
@@ -87,11 +92,34 @@ export default function LoginPage() {
 
           <div className="bg-white rounded-3xl p-8 shadow-[0_20px_50px_rgba(0,0,0,0.08)] border-2 border-gray-100 relative overflow-hidden">
             <div className="absolute top-0 left-0 w-full h-2 bg-gold"></div>
+            {currentUser && (
+              <div className="mb-6 p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-black uppercase tracking-wider text-emerald-700">
+                    {lang === "rw" ? "Urimo ukoresha konti" : "Already signed in"}
+                  </p>
+                  <p className="text-xs font-bold text-emerald-900 truncate">
+                    {currentUser.email} ({currentUser.role})
+                  </p>
+                </div>
+                <Link
+                  href={`/${lang}${roleDashboard[currentUser.role] ?? "/dashboard"}`}
+                  className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-black transition-colors"
+                >
+                  <span>{lang === "rw" ? "Injira" : "Dashboard"}</span>
+                  <ArrowRight size={14} />
+                </Link>
+              </div>
+            )}
             <form onSubmit={handleSubmit} className="space-y-6">
               {isOffline && (
                 <div className="flex items-center gap-2.5 p-3.5 bg-amber-50 border border-amber-300 rounded-xl text-amber-900 text-xs font-bold">
                   <WifiOff size={16} className="text-amber-700 shrink-0" />
-                  <span>Offline Mode: You can sign in using registered staff or demo credentials. Data will sync automatically when Wi-Fi connects.</span>
+                  <span>
+                    {lang === "rw"
+                      ? "Nta murongo wa interineti: Mushobora kwinjira mukoresheje konti yanyu yabitswe. Amakuru azoherezwa igihe interineti izabonekera."
+                      : "Offline Mode: You can sign in using your cached or demo credentials. Data will sync automatically when Wi-Fi connects."}
+                  </span>
                 </div>
               )}
               <div>

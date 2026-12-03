@@ -3,6 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
+import { useLanguage } from "@/context/LanguageContext";
 import {
   LayoutDashboard,
   Calendar,
@@ -18,27 +19,28 @@ import {
 
 export default function DashboardSidebar() {
   const pathname = usePathname();
+  const { lang } = useLanguage();
 
   const isAccountantView = pathname.includes("/dashboard/finance") || pathname.includes("/dashboard/invoices") || pathname.includes("/dashboard/receipts");
 
   const coreLinks = [
-    { name: "Admin Overview", href: "/dashboard", icon: LayoutDashboard },
-    { name: "Bookings", href: "/dashboard/bookings", icon: Calendar },
-    { name: "Rooms Mgmt", href: "/dashboard/rooms", icon: BedDouble },
+    { name: "Admin Overview", href: `/${lang}/dashboard`, icon: LayoutDashboard },
+    { name: "Bookings", href: `/${lang}/dashboard/bookings`, icon: Calendar },
+    { name: "Rooms Mgmt", href: `/${lang}/dashboard/rooms`, icon: BedDouble },
   ];
 
   const financeLinks = [
-    { name: "Invoices", href: "/dashboard/invoices", icon: FileText },
-    { name: "Receipts", href: "/dashboard/receipts", icon: Receipt },
-    { name: "Finance Center", href: "/dashboard/finance", icon: Wallet },
-    { name: "Financial Reports", href: "/dashboard/reports", icon: PieChart },
+    { name: "Invoices", href: `/${lang}/dashboard/invoices`, icon: FileText },
+    { name: "Receipts", href: `/${lang}/dashboard/receipts`, icon: Receipt },
+    { name: "Finance Center", href: `/${lang}/dashboard/finance`, icon: Wallet },
+    { name: "Financial Reports", href: `/${lang}/dashboard/reports`, icon: PieChart },
   ];
 
   return (
     <aside className="hidden md:flex flex-col w-64 bg-white border-r-2 border-gray-100 h-[calc(100vh-80px)] sticky top-20 shadow-[10px_0_30px_rgba(0,0,0,0.02)] z-20 overflow-y-auto">
       {/* Header / Brand */}
       <div className="p-6 border-b border-gray-100 flex items-center justify-between">
-        <Link href="/dashboard" className="flex items-center gap-3 group">
+        <Link href={`/${lang}/dashboard`} className="flex items-center gap-3 group">
           <div className="relative w-10 h-10 rounded-xl overflow-hidden border border-black/10 bg-white group-hover:scale-105 transition-all shadow-md shrink-0 flex items-center justify-center">
             <Image
               src="/logo.png"
@@ -127,7 +129,7 @@ export default function DashboardSidebar() {
             </span>
           </div>
           <Link
-            href={isAccountantView ? "/dashboard" : "/dashboard/finance"}
+            href={isAccountantView ? `/${lang}/dashboard` : `/${lang}/dashboard/finance`}
             className="block text-center w-full py-1.5 bg-gray-100 hover:bg-black hover:text-gold text-black rounded-lg text-xs font-bold transition-colors"
           >
             Switch to {isAccountantView ? "Admin Dashboard" : "Finance Center"}
