@@ -35,8 +35,10 @@ export default function PwaInstallPrompt({ lang }: PwaInstallPromptProps) {
     isModalOpen,
     bannerDismissed,
     justInstalled,
+    iosProfileDownloaded,
     closeInstallModal,
     dismissBanner,
+    downloadIosProfile,
     triggerInstall,
   } = usePwaInstall();
 
@@ -66,17 +68,23 @@ export default function PwaInstallPrompt({ lang }: PwaInstallPromptProps) {
     ? {
         bannerTitle: "Shyira Hollywood Hotel muri Telefoni",
         bannerSubtitle: "Bona serivisi vuba, na nta internet ihari",
-        installBtn: "Shyiraho",
+        installBtn: "Kurura",
         dismissAria: "Funga ubutumwa bwo gushyiraho app",
         installedToast: "Porogaramu ya Hollywood Hotel yashyizweho neza!",
         modalTitle: "Hollywood Hotel App",
         modalSubtitle: "Shyira porogaramu kuri iPhone cyangwa Android",
-        oneTapInstall: "Shyiramo Ubu (Byihuse)",
+        oneTapInstall: "Kurura & Shyiramo Ubu",
+        iosDownloadBtn: "Kurura App ya iPhone / iPad",
+        iosDownloadAgainBtn: "Ongera Ukurure App ya iOS",
+        iosDownloadedTitle: "Dosiye ya App Yakuruwe!",
+        iosDownloadedBody:
+          "Kanda \"Allow\" nibiramuka bisabwe, hanyuma ufungure Settings -> Profile Downloaded -> Install kugira ngo ikirango cyijye ku kirahure.",
+        iosOrShare: "Cyangwa ukoreshe Safari:",
         iosTab: "iPhone / iPad (iOS)",
         androidTab: "Android",
         inAppWarningTitle: "Fungura muri Safari mbere",
         inAppWarningBody:
-          "Uri gukoresha porogaramu nka WhatsApp cyangwa Instagram. Kanda akamenyetso ko gufungura, uhitemo \"Open in Safari\" kugira ngo ushyire Hollywood Hotel kuri Home Screen.",
+          "Uri gukoresha porogaramu nka WhatsApp cyangwa Instagram. Kanda akamenyetso ko gufungura, uhitemo \"Open in Safari\" kugira ngo ukurure neza porogaramu.",
         iosStep1Title: "Kanda akamenyetso ka Share",
         iosStep1Body:
           "Hasi muri Safari (cyangwa hejuru kuri iPad), kanda akamenyetso k'isangiza (Share).",
@@ -103,19 +111,25 @@ export default function PwaInstallPrompt({ lang }: PwaInstallPromptProps) {
         doneBtn: "Nabyumvise",
       }
     : {
-        bannerTitle: "Install Hollywood Hotel App",
+        bannerTitle: "Download Hollywood Hotel App",
         bannerSubtitle: "Fast access, offline support & instant booking",
-        installBtn: "Install",
+        installBtn: "Download",
         dismissAria: "Dismiss install banner",
         installedToast: "Hollywood Hotel app installed!",
         modalTitle: "Hollywood Hotel App",
-        modalSubtitle: "Install on iPhone & Android for instant access",
-        oneTapInstall: "Install App Now",
+        modalSubtitle: "Download for iPhone & Android",
+        oneTapInstall: "Download & Install App",
+        iosDownloadBtn: "Download App for iPhone / iPad",
+        iosDownloadAgainBtn: "Download iOS App Profile Again",
+        iosDownloadedTitle: "App Profile Downloaded",
+        iosDownloadedBody:
+          "Tap \"Allow\" if prompted by Safari, then open Settings -> Profile Downloaded -> Install to place Hollywood Hotel on your Home Screen.",
+        iosOrShare: "Or add directly in Safari:",
         iosTab: "iPhone / iPad (iOS)",
         androidTab: "Android",
         inAppWarningTitle: "Open in Safari first",
         inAppWarningBody:
-          "You appear to be viewing this inside an in-app browser. Tap the browser menu and select \"Open in Safari\" to add Hollywood Hotel to your Home Screen.",
+          "You appear to be viewing this inside an in-app browser. Tap the browser menu and select \"Open in Safari\" to download the app smoothly.",
         iosStep1Title: "Tap the Share button",
         iosStep1Body:
           "In Safari's bottom bar (or top bar on iPad), tap the Share icon.",
@@ -338,7 +352,7 @@ export default function PwaInstallPrompt({ lang }: PwaInstallPromptProps) {
                 </button>
               </div>
 
-              {/* iOS Instructions */}
+              {/* iOS Download + Instructions */}
               {guideTab === "ios" ? (
                 <div className="space-y-3">
                   {platform === "ios-inapp" && (
@@ -354,6 +368,37 @@ export default function PwaInstallPrompt({ lang }: PwaInstallPromptProps) {
                       </div>
                     </div>
                   )}
+
+                  {iosProfileDownloaded && (
+                    <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 flex items-start gap-2.5 text-xs text-emerald-100">
+                      <CheckCircle2 size={16} className="text-emerald-400 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-bold text-emerald-300">
+                          {copy.iosDownloadedTitle}
+                        </p>
+                        <p className="text-emerald-100/85 mt-0.5 leading-relaxed">
+                          {copy.iosDownloadedBody}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={downloadIosProfile}
+                    className="w-full flex items-center justify-center gap-2 py-3.5 px-4 rounded-2xl bg-[#D4A441] hover:bg-[#E6BC63] text-[#11110F] font-bold text-sm transition-colors shadow-lg cursor-pointer"
+                  >
+                    <Download size={16} />
+                    <span>
+                      {iosProfileDownloaded
+                        ? copy.iosDownloadAgainBtn
+                        : copy.iosDownloadBtn}
+                    </span>
+                  </button>
+
+                  <p className="text-[11px] uppercase tracking-[0.14em] text-white/50 pt-1">
+                    {copy.iosOrShare}
+                  </p>
 
                   <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/10 flex items-start gap-3">
                     <div className="w-8 h-8 rounded-xl bg-[#D4A441]/15 border border-[#D4A441]/30 text-[#E6BC63] flex items-center justify-center shrink-0">

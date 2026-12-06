@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState } from "react";
 import { motion } from "framer-motion";
 import { Printer, TrendingUp, CalendarDays, Calendar as CalendarIcon, Briefcase, Download } from "lucide-react";
 import { useHotel } from "@/context/HotelContext";
@@ -8,6 +8,7 @@ import { useFinance } from "@/context/FinanceContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { isThisWeek, isThisMonth, parseISO } from "date-fns";
 import { authFetch } from "@/lib/authFetch";
+import { getSaunaCollectedAmount } from "@/lib/financeCalculations";
 
 export default function ReportsDashboardPage() {
   const { bookings, conferenceBookings, dailySalesHistory, expenses, otherRevenues, saunaBookings, customerAdvances } = useHotel();
@@ -51,15 +52,25 @@ export default function ReportsDashboardPage() {
       const date = parseISO(dateStr);
       if (timeframe === "week") return isThisWeek(date, { weekStartsOn: 1 });
       if (timeframe === "month") return isThisMonth(date);
-    } catch (e) {
+    } catch {
       return false;
     }
     return false;
   };
 
+  // Bookings already paid via an official invoice receipt (prevent double-counting)
+  const invoicedBookingIds = new Set(
+    receipts.map((r) => r.order_id).filter((id): id is string => Boolean(id))
+  );
+
   // 1. Calculate Revenues
   const roomRev = bookings
-    .filter(b => b.status !== "Cancelled" && (isDateMatch(b.advanceDate || b.checkIn) || isDateMatch(b.checkIn)))
+    .filter(
+      (b) =>
+        b.status !== "Cancelled" &&
+        !invoicedBookingIds.has(b.id) &&
+        (isDateMatch(b.advanceDate || b.checkIn) || isDateMatch(b.checkIn))
+    )
     .reduce((s, b) => {
       const adv = b.advancePaid !== undefined ? b.advancePaid : (b.paymentStatus === "Full Paid" ? b.amount : 0);
       return s + Math.max(0, adv);
@@ -67,7 +78,7 @@ export default function ReportsDashboardPage() {
 
   const advancesRev = (customerAdvances || []).filter(a => isDateMatch(a.depositDate)).reduce((s, a) => s + (a.totalAmount || 0), 0);
   const conferenceRev = (conferenceBookings || []).filter(c => c.status !== "Declined" && isDateMatch(c.date)).reduce((s, c) => s + ((c as any).amount || 0), 0);
-  const saunaRev = saunaBookings.filter(s => s.status === "Confirmed" && isDateMatch(s.date)).reduce((s, b) => s + (b.amount || 0), 0);
+  const saunaRev = saunaBookings.filter(s => isDateMatch(s.date)).reduce((s, b) => s + getSaunaCollectedAmount(b), 0);
   const diningRev = dailySalesHistory?.filter(h => isDateMatch(h.date)).reduce((s, h) => s + h.totalSales, 0) || 0;
   const invoiceRev = receipts.filter(r => isDateMatch(r.payment_date)).reduce((s, r) => s + r.amount_received, 0);
   const otherRev = otherRevenues.filter(r => isDateMatch(r.date)).reduce((s, r) => s + r.amount, 0);
@@ -75,10 +86,9 @@ export default function ReportsDashboardPage() {
   const grossRevenue = roomRev + advancesRev + conferenceRev + saunaRev + diningRev + invoiceRev + otherRev;
 
   // 2. Calculate Expenses
-  const filteredExpenses = expenses.filter(e => isDateMatch(e.date));
+  const filteredExpenses = expenses.filter((e) => isDateMatch(e.date));
   const totalExpenses = filteredExpenses.reduce((s, e) => s + e.amount, 0);
   const netProfit = grossRevenue - totalExpenses;
-  const profitMargin = grossRevenue > 0 ? Math.round((netProfit / grossRevenue) * 100) : 0;
 
   // Revenue Breakdown Array
   const revenueSources = [
@@ -92,16 +102,14 @@ export default function ReportsDashboardPage() {
   ].filter(r => r.value > 0).sort((a, b) => b.value - a.value);
 
   // Expense Breakdown Aggregation
-  const expenseCategories = useMemo(() => {
-    const map: Record<string, number> = {};
-    filteredExpenses.forEach(e => {
-      const cat = e.category || d.uncategorized;
-      map[cat] = (map[cat] || 0) + e.amount;
-    });
-    return Object.entries(map)
-      .map(([label, value]) => ({ label, value }))
-      .sort((a, b) => b.value - a.value);
-  }, [filteredExpenses, d.uncategorized]);
+  const expenseMap: Record<string, number> = {};
+  filteredExpenses.forEach((e) => {
+    const cat = e.category || d.uncategorized;
+    expenseMap[cat] = (expenseMap[cat] || 0) + e.amount;
+  });
+  const expenseCategories = Object.entries(expenseMap)
+    .map(([label, value]) => ({ label, value }))
+    .sort((a, b) => b.value - a.value);
 
   return (
     <div className="print-container">
@@ -147,7 +155,7 @@ export default function ReportsDashboardPage() {
             className="flex items-center gap-2 bg-black text-white px-5 py-3 rounded-xl font-bold hover:bg-gold hover:text-black transition-colors disabled:opacity-50"
           >
             <Download size={18} className={isDownloading ? "animate-bounce" : ""} /> 
-            {isDownloading ? "Downloading..." : "Download Excel Report"}
+            {isDownloading ? "Downloading..." : "Download CSV Report"}
           </button>
         </div>
       </div>

@@ -4,13 +4,15 @@ import { useEffect, useRef, useState, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Upload, Printer, DollarSign, AlertCircle,
-  Calendar, ChevronRight, BarChart2, TrendingUp, Clock,
-  CheckCircle2, XCircle, Search, Filter, ChevronDown, ChevronUp,
-  ShoppingBag, Layers, Eye, RefreshCw, X, ArrowUpDown,
-  Flame, CreditCard
+  Calendar, BarChart2,
+  CheckCircle2, XCircle, Search, ChevronDown, ChevronUp,
+  Eye, RefreshCw, X,
+  Flame
 } from "lucide-react";
 import { useHotel } from "@/context/HotelContext";
+import { useLanguage } from "@/context/LanguageContext";
 import { authFetch } from "@/lib/authFetch";
+import { getSaunaCollectedAmount, isActiveSaunaSession } from "@/lib/financeCalculations";
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -131,7 +133,73 @@ interface MonthlySummary {
 
 // ─── main component ──────────────────────────────────────────────────────────
 
+const CATEGORY_KEYWORDS: { categoryTokens: string[]; itemKeywords: string[] }[] = [
+  {
+    categoryTokens: ["drink", "bar", "beverage", "beer", "wine", "spirit", "liquor", "soft", "juice", "water", "coffee", "tea", "alcohol", "cocktail"],
+    itemKeywords: [
+      "beer", "primus", "mutzig", "skol", "amstel", "heineken", "virunga", "fanta", "coke", "coca", "sprite",
+      "soda", "water", "inyange", "juice", "tea", "coffee", "latte", "espresso", "cappuccino", "wine",
+      "whisky", "whiskey", "vodka", "gin", "rum", "tequila", "amarula", "hennessy", "baileys", "johnnie",
+      "cocktail", "tonic", "redbull", "energy", "milk", "smoothie", "drink", "soda", "vital", "stoney", "krest"
+    ],
+  },
+  {
+    categoryTokens: ["food", "kitchen", "restaurant", "meal", "grill", "breakfast", "lunch", "dinner", "snack", "bakery", "plate", "dish"],
+    itemKeywords: [
+      "chicken", "beef", "goat", "fish", "tilapia", "pork", "meat", "chips", "fries", "rice", "ugali",
+      "chapati", "omelette", "egg", "soup", "salad", "burger", "pizza", "sandwich", "pasta", "steak",
+      "brochette", "buffet", "breakfast", "lunch", "dinner", "platter", "sauce", "bread", "cake", "samosa",
+      "pilau", "beans", "potato", "vegetable", "veg", "food", "spaghetti", "agashya", "inkoko", "isombe"
+    ],
+  },
+  {
+    categoryTokens: ["room", "accommodation", "lodging", "stay", "suite"],
+    itemKeywords: ["room", "suite", "night", "stay", "bed", "accommodation", "deluxe", "standard", "superior", "executive"],
+  },
+  {
+    categoryTokens: ["sauna", "spa", "wellness", "massage", "steam"],
+    itemKeywords: ["sauna", "massage", "steam", "spa", "wellness", "scrub", "jacuzzi"],
+  },
+];
+
+const STOP_WORDS = new Set(["and", "the", "for", "with", "sales", "items", "item", "group", "general"]);
+
+function itemMatchesCategory(item: any, selectedCategory: string): boolean {
+  if (selectedCategory === "all") return true;
+  const targetCat = selectedCategory.toLowerCase().trim();
+  if (!targetCat) return true;
+
+  if (typeof item?.category === "string" && item.category.trim()) {
+    return item.category.toLowerCase().trim() === targetCat;
+  }
+
+  const itemName = String(item?.item || "").toLowerCase();
+  if (!itemName) return false;
+
+  const catWords = targetCat
+    .split(/[\s/,&_-]+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
+
+  if (catWords.some((word) => itemName.includes(word))) {
+    return true;
+  }
+
+  for (const group of CATEGORY_KEYWORDS) {
+    const categoryMatchesGroup = group.categoryTokens.some(
+      (tk) => targetCat.includes(tk) || catWords.some((cw) => cw.includes(tk) || tk.includes(cw))
+    );
+    if (categoryMatchesGroup && group.itemKeywords.some((kw) => itemName.includes(kw))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export default function CashierDashboardPage() {
+  const { lang } = useLanguage();
+  const isRw = lang === "rw";
   // upload state
   const [report, setReport] = useState<any>(null);
   const [isGeneratingReport, setIsGeneratingReport] = useState(false);
@@ -169,15 +237,14 @@ export default function CashierDashboardPage() {
   };
 
   const saunaTotalCollected = saunaBookings
-    .filter(s => s.status === "Confirmed" && s.paymentStatus === "Full Paid")
-    .reduce((s, b) => s + (b.amount || 0), 0);
+    .reduce((s, b) => s + getSaunaCollectedAmount(b), 0);
   const saunaPendingPaymentCount = saunaBookings
-    .filter(s => s.status === "Confirmed" && s.paymentStatus !== "Full Paid").length;
+    .filter(s => isActiveSaunaSession(s.status) && s.paymentStatus !== "Full Paid").length;
 
   const safeJson = async (res: Response) => {
     try {
       return await res.json();
-    } catch (e) {
+    } catch {
       return {};
     }
   };
@@ -336,33 +403,18 @@ export default function CashierDashboardPage() {
 
   // Filtered sales by search and category
   const filteredSales = useMemo(() => {
+    const query = searchQuery.toLowerCase().trim();
     return allSales.filter((item: any) => {
-      const matchesSearch = item.item.toLowerCase().includes(searchQuery.toLowerCase().trim());
+      const matchesSearch = String(item.item || "").toLowerCase().includes(query);
       if (!matchesSearch) return false;
       if (selectedCategory === "all") return true;
-
-      // Match item category if available or fallback
-      const catMatch = r?.groupSalesByAmount?.find((c: any) => c.category === selectedCategory);
-      if (catMatch) {
-        // If SimbaPOS doesn't link category directly to item, we filter when available
-        return true;
-      }
-      return true;
+      return itemMatchesCategory(item, selectedCategory);
     });
-  }, [allSales, searchQuery, selectedCategory, r]);
+  }, [allSales, searchQuery, selectedCategory]);
 
   const monthMax = monthlySummary.length
     ? Math.max(...monthlySummary.map((m) => m.totalSales))
     : 1;
-
-  const currentMonthKey = new Date().toISOString().slice(0, 7);
-  const thisMonth = monthlySummary.find((m) => m.month === currentMonthKey);
-  const prevMonthKey = (() => {
-    const d = new Date();
-    d.setMonth(d.getMonth() - 1);
-    return d.toISOString().slice(0, 7);
-  })();
-  const prevMonth = monthlySummary.find((m) => m.month === prevMonthKey);
 
   return (
     <div className="max-w-7xl mx-auto space-y-8 pb-16">
@@ -371,14 +423,16 @@ export default function CashierDashboardPage() {
         <div>
           <div className="flex items-center gap-3">
             <h1 className="text-3xl sm:text-4xl font-heading font-black text-black">
-              Cashier / Raporo ya POS
+              {isRw ? "Cashier / Raporo ya POS" : "Cashier / POS Report"}
             </h1>
             <span className="bg-yellow-400 text-black text-xs font-black uppercase px-2.5 py-1 rounded-full shrink-0">
               SimbaPOS
             </span>
           </div>
           <p className="text-gray-600 font-medium text-sm sm:text-base mt-1">
-            Reba amakuru yose arambuye y&apos;ibicuruzwa byagurishijwe buri munsi kuri telefoni no kuri mudasobwa.
+            {isRw
+              ? "Reba amakuru yose arambuye y'ibicuruzwa byagurishijwe buri munsi kuri telefoni no kuri mudasobwa."
+              : "View complete daily POS item sales, categories, and revenue breakdowns on any device."}
           </p>
         </div>
 
@@ -438,10 +492,12 @@ export default function CashierDashboardPage() {
                 <Upload size={26} className="text-yellow-600 transition-colors" />
               </div>
               <p className="text-lg sm:text-xl font-black text-black mb-1">
-                Injizamo raporo nshya ya SimbaPOS (.xps)
+                {isRw ? "Injizamo raporo nshya ya SimbaPOS (.xps)" : "Upload a New SimbaPOS Report (.xps)"}
               </p>
               <p className="text-gray-500 font-medium text-xs sm:text-sm">
-                Kanda hano cyangwa ukurure dosiye ya .xps. Iyo ushyizemo indi ya none, ihita isimbura iyari isanzwemo (Auto-overwrite).
+                {isRw
+                  ? "Kanda hano cyangwa ukurure dosiye ya .xps. Iyo ushyizemo indi ya none, ihita isimbura iyari isanzwemo (Auto-overwrite)."
+                  : "Click to browse or drop a SimbaPOS .xps export here. Uploading again for the same date automatically overwrites the previous entry."}
               </p>
               <input ref={fileRef} type="file" className="hidden" accept=".xps" onChange={handleFileChange} />
             </div>
@@ -461,7 +517,9 @@ export default function CashierDashboardPage() {
         <div className="p-4 bg-green-50 border-l-4 border-green-500 text-green-700 rounded-xl flex items-center justify-between gap-3 shadow-sm print:hidden">
           <div className="flex items-center gap-3">
             <CheckCircle2 size={20} className="shrink-0" />
-            <p className="font-medium text-sm">Amakuru yose yabitswe muri Google Sheets neza.</p>
+            <p className="font-medium text-sm">
+              {isRw ? "Amakuru yose yabitswe muri Google Sheets neza." : "Report data saved to Google Sheets successfully."}
+            </p>
           </div>
           <button onClick={() => setSheetsSaved(null)} className="text-green-600 hover:text-green-800">
             <X size={16} />
@@ -474,7 +532,9 @@ export default function CashierDashboardPage() {
           <div className="flex items-start gap-3">
             <XCircle size={20} className="shrink-0 mt-0.5" />
             <div>
-              <p className="font-black text-sm">Raporo iragaragara ariko ntiyabitswe muri Google Sheets.</p>
+              <p className="font-black text-sm">
+                {isRw ? "Raporo iragaragara ariko ntiyabitswe muri Google Sheets." : "Report parsed, but could not be saved to Google Sheets."}
+              </p>
               <p className="text-xs font-medium mt-1 opacity-80">{sheetsError}</p>
             </div>
           </div>
@@ -494,8 +554,10 @@ export default function CashierDashboardPage() {
             className="flex flex-col items-center justify-center py-16 bg-white rounded-3xl border border-gray-100 shadow-sm"
           >
             <div className="w-12 h-12 border-4 border-yellow-400 border-t-transparent rounded-full animate-spin mb-4" />
-            <p className="text-xl font-black text-black">Birimo gutegurwa...</p>
-            <p className="text-gray-500 font-medium text-sm mt-1">Gusesengura dosiye ya SimbaPOS no gushyiramo ibirambuye byose</p>
+            <p className="text-xl font-black text-black">{isRw ? "Birimo gutegurwa..." : "Processing report..."}</p>
+            <p className="text-gray-500 font-medium text-sm mt-1">
+              {isRw ? "Gusesengura dosiye ya SimbaPOS no gushyiramo ibirambuye byose" : "Parsing SimbaPOS .xps export and extracting item details"}
+            </p>
           </motion.div>
         )}
       </AnimatePresence>
@@ -514,7 +576,7 @@ export default function CashierDashboardPage() {
               <div className="flex items-center gap-2">
                 <Calendar size={18} className="text-yellow-600 shrink-0" />
                 <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">
-                  Hitamo itariki ushaka kureba:
+                  {isRw ? "Hitamo itariki ushaka kureba:" : "Select report date:"}
                 </span>
               </div>
               <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
@@ -549,11 +611,13 @@ export default function CashierDashboardPage() {
                     </p>
                   </div>
                   <h2 className="text-xl sm:text-2xl font-black text-white mt-1">
-                    {r.date ? formatDate(r.date) : "Umunsi wa none"}
+                    {r.date ? formatDate(r.date) : (isRw ? "Umunsi wa none" : "Today")}
                   </h2>
                 </div>
                 <div className="text-left sm:text-right">
-                  <p className="text-gray-400 text-xs font-bold uppercase tracking-wider">Igihe cya Raporo (Period)</p>
+                  <p className="text-gray-400 text-xs font-bold uppercase tracking-wider">
+                    {isRw ? "Igihe cya Raporo (Period)" : "Report Period"}
+                  </p>
                   <p className="text-gray-300 text-xs sm:text-sm font-medium mt-0.5">
                     {r.periodFrom} → {r.periodTo}
                   </p>
@@ -563,7 +627,9 @@ export default function CashierDashboardPage() {
               {/* KPI Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6">
                 <div className="bg-white/5 border border-white/10 rounded-2xl p-4 sm:p-5">
-                  <p className="text-gray-400 text-xs font-bold uppercase tracking-widest mb-1">Amafaranga Yose (Total)</p>
+                  <p className="text-gray-400 text-xs font-bold uppercase tracking-widest mb-1">
+                    {isRw ? "Amafaranga Yose (Total)" : "Total Revenue"}
+                  </p>
                   <p className="text-2xl sm:text-4xl font-black text-yellow-400 truncate">
                     RWF {fmt(r.grandTotalAmount)}
                   </p>
@@ -571,7 +637,9 @@ export default function CashierDashboardPage() {
                 </div>
 
                 <div className="bg-white/5 border border-white/10 rounded-2xl p-4 sm:p-5">
-                  <p className="text-gray-400 text-xs font-bold uppercase tracking-widest mb-1">Ibicuruzwa Byaguzwe (Items)</p>
+                  <p className="text-gray-400 text-xs font-bold uppercase tracking-widest mb-1">
+                    {isRw ? "Ibicuruzwa Byaguzwe (Items)" : "Items Sold"}
+                  </p>
                   <p className="text-2xl sm:text-4xl font-black text-white truncate">
                     {r.grandTotalQuantity} <span className="text-sm font-medium text-gray-400">units</span>
                   </p>
@@ -579,7 +647,9 @@ export default function CashierDashboardPage() {
                 </div>
 
                 <div className="bg-white/5 border border-white/10 rounded-2xl p-4 sm:p-5">
-                  <p className="text-gray-400 text-xs font-bold uppercase tracking-widest mb-1">Ikigereranyo / Igicuruzwa</p>
+                  <p className="text-gray-400 text-xs font-bold uppercase tracking-widest mb-1">
+                    {isRw ? "Ikigereranyo / Igicuruzwa" : "Average / Item"}
+                  </p>
                   <p className="text-2xl sm:text-4xl font-black text-white truncate">
                     RWF {r.grandTotalQuantity > 0 ? fmt(r.grandTotalAmount / r.grandTotalQuantity) : "0"}
                   </p>
@@ -598,7 +668,11 @@ export default function CashierDashboardPage() {
                 </div>
                 <div>
                   <h3 className="text-lg sm:text-xl font-black text-black">Category Breakdown</h3>
-                  <p className="text-xs text-gray-500 font-medium">Uko amafaranga yinjiye mu byiciro bitandukanye</p>
+                  <p className="text-xs text-gray-500 font-medium">
+                    {isRw
+                      ? "Uko amafaranga yinjiye mu byiciro bitandukanye"
+                      : "Click a category bar to filter item-level sales below"}
+                  </p>
                 </div>
               </div>
               {selectedCategory !== "all" && (
@@ -626,7 +700,9 @@ export default function CashierDashboardPage() {
                 />
               ))}
               {(!r.groupSalesByAmount || r.groupSalesByAmount.length === 0) && (
-                <p className="text-gray-400 text-sm italic col-span-2 py-4">Nta byiciro biboneka kuri iyi raporo.</p>
+                <p className="text-gray-400 text-sm italic col-span-2 py-4">
+                  {isRw ? "Nta byiciro biboneka kuri iyi raporo." : "No categories found for this report."}
+                </p>
               )}
             </div>
           </div>
@@ -642,7 +718,9 @@ export default function CashierDashboardPage() {
                   </span>
                 </div>
                 <p className="text-xs text-gray-500 font-medium mt-0.5">
-                  Ibyacurujwe byose, ingano yabyo n&apos;amafaranga byinjije
+                  {isRw
+                    ? "Ibyacurujwe byose, ingano yabyo n'amafaranga byinjije"
+                    : "All items sold, quantities, and revenue earned"}
                 </p>
               </div>
 
@@ -653,7 +731,7 @@ export default function CashierDashboardPage() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Shakisha igicuruzwa (e.g. Chicken)..."
+                  placeholder={isRw ? "Shakisha igicuruzwa (e.g. Chicken)..." : "Search item (e.g. Chicken)..."}
                   className="w-full pl-9 pr-8 py-2 bg-white border border-gray-200 rounded-xl text-xs sm:text-sm font-medium text-black focus:outline-none focus:border-yellow-400 shadow-sm"
                 />
                 {searchQuery && (
@@ -680,7 +758,7 @@ export default function CashierDashboardPage() {
                         {item.item}
                       </p>
                       <p className="text-xs text-gray-500 font-medium mt-0.5">
-                        Ingano: <span className="font-bold text-gray-700">{item.quantity} units</span>
+                        {isRw ? "Ingano:" : "Qty:"} <span className="font-bold text-gray-700">{item.quantity} units</span>
                       </p>
                     </div>
                   </div>
@@ -699,7 +777,9 @@ export default function CashierDashboardPage() {
 
               {filteredSales.length === 0 && (
                 <div className="p-8 text-center text-gray-400">
-                  <p className="text-sm font-bold">Nta gicuruzwa gihuye n&apos;ibyo mushakishije.</p>
+                  <p className="text-sm font-bold">
+                    {isRw ? "Nta gicuruzwa gihuye n'ibyo mushakishije." : "No items match your current filter."}
+                  </p>
                 </div>
               )}
             </div>
@@ -710,10 +790,18 @@ export default function CashierDashboardPage() {
                 <thead className="bg-white text-gray-400 border-b border-gray-100">
                   <tr>
                     <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs w-16">#</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs">Igicuruzwa (Item)</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs text-center">Ingano (Qty)</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs text-right">% y&apos;Ibyagurishijwe</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs text-right">Amafaranga (Revenue)</th>
+                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs">
+                      {isRw ? "Igicuruzwa (Item)" : "Item"}
+                    </th>
+                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs text-center">
+                      {isRw ? "Ingano (Qty)" : "Qty"}
+                    </th>
+                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs text-right">
+                      {isRw ? "% y'Ibyagurishijwe" : "% of Sales"}
+                    </th>
+                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs text-right">
+                      {isRw ? "Amafaranga (Revenue)" : "Revenue"}
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -742,7 +830,7 @@ export default function CashierDashboardPage() {
                   {filteredSales.length === 0 && (
                     <tr>
                       <td colSpan={5} className="px-6 py-10 text-center text-gray-400 font-medium">
-                        Nta gicuruzwa gihuye n&apos;ibyo mushakishije.
+                        {isRw ? "Nta gicuruzwa gihuye n'ibyo mushakishije." : "No items match your current filter."}
                       </td>
                     </tr>
                   )}
@@ -757,9 +845,13 @@ export default function CashierDashboardPage() {
       {!r && !isGeneratingReport && (
         <div className="bg-white rounded-3xl border border-gray-100 p-12 text-center text-gray-400 shadow-sm">
           <Calendar size={36} className="mx-auto text-gray-300 mb-3" />
-          <p className="text-xl font-bold text-black">Nta raporo iratoranywa.</p>
+          <p className="text-xl font-bold text-black">
+            {isRw ? "Nta raporo iratoranywa." : "No report selected yet."}
+          </p>
           <p className="font-medium text-sm text-gray-500 mt-1 max-w-md mx-auto">
-            Hitamo itariki mu mateka yo hasi cyangwa ukande kuri &quot;Upload New XPS&quot; hejuru kugira ngo ushyiremo raporo nshya.
+            {isRw
+              ? 'Hitamo itariki mu mateka yo hasi cyangwa ukande kuri "Upload New XPS" hejuru kugira ngo ushyiremo raporo nshya.'
+              : 'Select a date from Past Entries below or click "Upload New XPS" above to upload a new SimbaPOS report.'}
           </p>
         </div>
       )}
@@ -774,7 +866,7 @@ export default function CashierDashboardPage() {
             <div>
               <h2 className="text-xl sm:text-2xl font-black text-black">Sauna & Spa Payments</h2>
               <p className="text-xs sm:text-sm text-gray-500 font-medium">
-                Kwemeza no gukurikirana ibyishyu bya serivisi za sauna
+                {isRw ? "Kwemeza no gukurikirana ibyishyu bya serivisi za sauna" : "Confirm and track payments for sauna & spa services"}
               </p>
             </div>
           </div>
@@ -793,7 +885,7 @@ export default function CashierDashboardPage() {
         <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-sm overflow-hidden">
           {saunaBookings.length === 0 ? (
             <div className="p-8 text-center text-gray-400 font-medium text-sm">
-              Nta makuru ya serivisi za sauna araboneka.
+              {isRw ? "Nta makuru ya serivisi za sauna araboneka." : "No sauna service records available."}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -812,13 +904,13 @@ export default function CashierDashboardPage() {
                 <tbody className="divide-y divide-gray-100">
                   {[...saunaBookings]
                     .sort((a, b) => {
-                      const aUnpaid = a.status === "Confirmed" && a.paymentStatus !== "Full Paid" ? 0 : 1;
-                      const bUnpaid = b.status === "Confirmed" && b.paymentStatus !== "Full Paid" ? 0 : 1;
+                      const aUnpaid = isActiveSaunaSession(a.status) && a.paymentStatus !== "Full Paid" ? 0 : 1;
+                      const bUnpaid = isActiveSaunaSession(b.status) && b.paymentStatus !== "Full Paid" ? 0 : 1;
                       return aUnpaid - bUnpaid;
                     })
                     .slice(0, 15)
-                    .map((s) => (
-                    <tr key={s.id} className="hover:bg-amber-50/30 transition-colors">
+                    .map((s, idx) => (
+                    <tr key={`${s.id || "sauna"}-${idx}`} className="hover:bg-amber-50/30 transition-colors">
                       <td className="px-5 py-3.5 font-medium text-gray-700 whitespace-nowrap text-xs">
                         {s.date} <span className="text-gray-400 block font-normal">{s.timeSlot}</span>
                       </td>
@@ -827,7 +919,9 @@ export default function CashierDashboardPage() {
                         <span className="text-xs text-gray-400 font-normal block">{s.sessionType} ({s.guests}p)</span>
                       </td>
                       <td className="px-5 py-3.5 text-xs text-gray-600 whitespace-nowrap">
-                        {s.roomNumber ? `Room ${s.roomNumber}` : "Walk-in"}
+                        {s.roomNumber
+                          ? (/^room\b/i.test(s.roomNumber.trim()) ? s.roomNumber.trim() : `Room ${s.roomNumber.trim()}`)
+                          : "Walk-in"}
                       </td>
                       <td className="px-5 py-3.5 font-black text-black text-right whitespace-nowrap">
                         RWF {(s.amount || 0).toLocaleString()}
@@ -845,7 +939,7 @@ export default function CashierDashboardPage() {
                         </span>
                       </td>
                       <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                        {s.paymentStatus !== "Full Paid" && s.status === "Confirmed" && (
+                        {s.paymentStatus !== "Full Paid" && isActiveSaunaSession(s.status) && (
                           <button
                             disabled={saunaUpdatingId === s.id}
                             onClick={() => handleMarkSaunaPaid(s)}
@@ -880,7 +974,9 @@ export default function CashierDashboardPage() {
             <div>
               <h2 className="text-xl sm:text-2xl font-black text-black">Past Entries (XPS Reports)</h2>
               <p className="text-xs sm:text-sm text-gray-500 font-medium">
-                Kanda kuri buri raporo urebe amakuru yose arambuye y&apos;uwo munsi
+                {isRw
+                  ? "Kanda kuri buri raporo urebe amakuru yose arambuye y'uwo munsi"
+                  : "Click any entry to load its full daily POS breakdown"}
               </p>
             </div>
           </div>
@@ -893,14 +989,14 @@ export default function CashierDashboardPage() {
           {historyLoading ? (
             <div className="flex items-center justify-center py-12 gap-3 text-gray-400">
               <div className="w-5 h-5 border-2 border-yellow-400 border-t-transparent rounded-full animate-spin" />
-              <span className="font-medium text-sm">Birimo gupakurura amateka…</span>
+              <span className="font-medium text-sm">{isRw ? "Birimo gupakurura amateka…" : "Loading report history..."}</span>
             </div>
           ) : historyError ? (
             <p className="text-red-500 font-medium text-sm text-center py-8">{historyError}</p>
           ) : history.length === 0 ? (
             <div className="text-center py-12 text-gray-400">
               <Calendar size={28} className="mx-auto mb-2 opacity-40" />
-              <p className="font-medium text-sm">Nta raporo z&apos;amateka zirahagera.</p>
+              <p className="font-medium text-sm">{isRw ? "Nta raporo z'amateka zirahagera." : "No past POS reports found yet."}</p>
             </div>
           ) : (
             <div className="divide-y divide-gray-100">
@@ -929,7 +1025,7 @@ export default function CashierDashboardPage() {
                             </p>
                             {isSelected && (
                               <span className="text-[10px] font-black uppercase tracking-wider bg-black text-yellow-400 px-2 py-0.5 rounded-full">
-                                Irimo Kugaragara
+                                {isRw ? "Irimo Kugaragara" : "Viewing"}
                               </span>
                             )}
                           </div>
@@ -947,7 +1043,7 @@ export default function CashierDashboardPage() {
                           </p>
                           <p className="text-[11px] text-gray-400 font-medium">
                             {entry.uploadedAt
-                              ? `Yinjijwe ${new Date(entry.uploadedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                              ? `${isRw ? "Yinjijwe" : "Uploaded"} ${new Date(entry.uploadedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
                               : ""}
                           </p>
                         </div>
@@ -972,7 +1068,7 @@ export default function CashierDashboardPage() {
                             }}
                             className="px-3 py-1.5 bg-black hover:bg-gray-800 text-yellow-400 text-xs font-bold rounded-xl transition-colors shadow-sm hidden sm:inline-flex items-center gap-1.5"
                           >
-                            <Eye size={13} /> Reba Byose
+                            <Eye size={13} /> {isRw ? "Reba Byose" : "View Full"}
                           </button>
                         </div>
                       </div>
@@ -990,13 +1086,15 @@ export default function CashierDashboardPage() {
                           <div className="space-y-3">
                             <div className="flex items-center justify-between">
                               <p className="text-xs font-black uppercase tracking-wider text-gray-500">
-                                Ibyiciro n&apos;Ibicuruzwa by&apos;uwo munsi ({formatDate(entry.date)}):
+                                {isRw
+                                  ? `Ibyiciro n'Ibicuruzwa by'uwo munsi (${formatDate(entry.date)}):`
+                                  : `Categories & Top Items (${formatDate(entry.date)}):`}
                               </p>
                               <button
                                 onClick={() => selectReportEntry(entry)}
                                 className="text-xs font-bold text-yellow-700 hover:underline flex items-center gap-1"
                               >
-                                Fungura raporo yose hejuru →
+                                {isRw ? "Fungura raporo yose hejuru →" : "Open full report above →"}
                               </button>
                             </div>
 
@@ -1014,7 +1112,9 @@ export default function CashierDashboardPage() {
                             {/* Top 5 Items Preview */}
                             {entry.salesDetail && entry.salesDetail.length > 0 && (
                               <div className="mt-2 text-xs">
-                                <p className="font-bold text-gray-500 mb-1.5">Ibicuruzwa byagurishijwe cyane:</p>
+                                <p className="font-bold text-gray-500 mb-1.5">
+                                  {isRw ? "Ibicuruzwa byagurishijwe cyane:" : "Top selling items:"}
+                                </p>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
                                   {entry.salesDetail.slice(0, 6).map((item: any, idx: number) => (
                                     <div key={idx} className="bg-white p-2 rounded-lg border border-gray-200 flex justify-between items-center">
@@ -1046,7 +1146,9 @@ export default function CashierDashboardPage() {
           </div>
           <div>
             <h2 className="text-xl sm:text-2xl font-black text-black">Monthly Revenue</h2>
-            <p className="text-xs sm:text-sm text-gray-500 font-medium">Incamake y&apos;ibicuruzwa byinjijwe muri buri kwezi</p>
+            <p className="text-xs sm:text-sm text-gray-500 font-medium">
+              {isRw ? "Incamake y'ibicuruzwa byinjijwe muri buri kwezi" : "Summary of POS sales revenue by month"}
+            </p>
           </div>
         </div>
 
@@ -1055,11 +1157,13 @@ export default function CashierDashboardPage() {
           {historyLoading ? (
             <div className="flex items-center justify-center py-8 gap-3 text-gray-400">
               <div className="w-5 h-5 border-2 border-yellow-400 border-t-transparent rounded-full animate-spin" />
-              <span className="font-medium text-sm">Birimo gupakurura…</span>
+              <span className="font-medium text-sm">{isRw ? "Birimo gupakurura…" : "Loading monthly summary..."}</span>
             </div>
           ) : monthlySummary.length === 0 ? (
             <p className="text-gray-400 text-center py-6 font-medium text-sm">
-              Nta raporo zirahagera ngo zigaragaze incamake y&apos;ukwezi.
+              {isRw
+                ? "Nta raporo zirahagera ngo zigaragaze incamake y'ukwezi."
+                : "No reports uploaded yet to show monthly summary."}
             </p>
           ) : (
             <div className="space-y-4">

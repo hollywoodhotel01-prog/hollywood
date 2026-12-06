@@ -1,14 +1,14 @@
 import { NextResponse } from 'next/server';
-import { getSheet } from '@/lib/googleSheets';
+import { getSheet, getSheetRows, invalidateSheetCache, withSheetRetry } from '@/lib/googleSheets';
 import { requireStaff } from '@/lib/apiAuth';
 
 export async function GET(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ["admin", "manager", "accountant"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
     const sheet = await getSheet('Invoices');
-    const rows = await sheet.getRows();
+    const rows = await getSheetRows(sheet, { useCache: true });
     const invoices = rows.map((row: any) => {
       let customer = { customer_id: '', name: '', email: '' };
       let items = [];
@@ -52,7 +52,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ["admin", "manager", "accountant"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -61,26 +61,29 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Invoice ID and invoice_number are required' }, { status: 400 });
     }
     const sheet = await getSheet('Invoices');
-    await sheet.addRow({
-      ID: body.id,
-      InvoiceNumber: body.invoice_number,
-      IssueDate: body.issue_date,
-      DueDate: body.due_date,
-      Status: body.status,
-      Currency: body.currency,
-      OrderID: body.order_id || '',
-      GlobalDiscount: body.global_discount || 0,
-      ShippingFee: body.shipping_fee || 0,
-      PaymentTerms: body.payment_terms || '',
-      PaymentInstructions: body.payment_instructions || '',
-      Notes: body.notes || '',
-      CreatedAt: body.created_at || new Date().toISOString(),
-      UpdatedAt: body.updated_at || new Date().toISOString(),
-      CustomerJSON: JSON.stringify(body.customer || {}),
-      ItemsJSON: JSON.stringify(body.items || []),
-      SummaryJSON: JSON.stringify(body.summary || {}),
-      VendorJSON: JSON.stringify(body.vendor || {})
-    });
+    await withSheetRetry(() =>
+      sheet.addRow({
+        ID: body.id,
+        InvoiceNumber: body.invoice_number,
+        IssueDate: body.issue_date,
+        DueDate: body.due_date,
+        Status: body.status,
+        Currency: body.currency,
+        OrderID: body.order_id || '',
+        GlobalDiscount: body.global_discount || 0,
+        ShippingFee: body.shipping_fee || 0,
+        PaymentTerms: body.payment_terms || '',
+        PaymentInstructions: body.payment_instructions || '',
+        Notes: body.notes || '',
+        CreatedAt: body.created_at || new Date().toISOString(),
+        UpdatedAt: body.updated_at || new Date().toISOString(),
+        CustomerJSON: JSON.stringify(body.customer || {}),
+        ItemsJSON: JSON.stringify(body.items || []),
+        SummaryJSON: JSON.stringify(body.summary || {}),
+        VendorJSON: JSON.stringify(body.vendor || {})
+      })
+    );
+    invalidateSheetCache('Invoices');
     return NextResponse.json({ success: true });
   } catch (e: any) {
     return NextResponse.json({ success: false, error: e.message }, { status: 500 });
@@ -88,13 +91,13 @@ export async function POST(req: Request) {
 }
 
 export async function PUT(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ["admin", "manager", "accountant"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
     const body = await req.json();
     const sheet = await getSheet('Invoices');
-    const rows = await sheet.getRows();
+    const rows = await getSheetRows(sheet);
     const targetRow = rows.find((r: any) => r.get('ID') === body.id || r.get('InvoiceNumber') === body.invoice_number);
 
     if (!targetRow) {
@@ -119,7 +122,8 @@ export async function PUT(req: Request) {
 
     targetRow.assign({ UpdatedAt: new Date().toISOString() });
     
-    await targetRow.save();
+    await withSheetRetry(() => targetRow.save());
+    invalidateSheetCache('Invoices');
 
     return NextResponse.json({ success: true });
   } catch (e: any) {
@@ -128,7 +132,7 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ["admin", "manager", "accountant"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -137,11 +141,12 @@ export async function DELETE(req: Request) {
     if (!id) return NextResponse.json({ success: false, error: 'ID required' }, { status: 400 });
 
     const sheet = await getSheet('Invoices');
-    const rows = await sheet.getRows();
+    const rows = await getSheetRows(sheet);
     const targetRow = rows.find((r: any) => r.get('ID') === id);
 
     if (targetRow) {
-      await targetRow.delete();
+      await withSheetRetry(() => targetRow.delete());
+      invalidateSheetCache('Invoices');
     }
 
     return NextResponse.json({ success: true });

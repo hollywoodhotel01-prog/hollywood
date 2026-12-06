@@ -16,8 +16,6 @@ import {
   Building,
   CreditCard,
   DollarSign,
-  Download,
-  Calendar,
 } from "lucide-react";
 import { motion } from "framer-motion";
 
@@ -31,6 +29,7 @@ export default function ReceiptsPage() {
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [selectedReceiptForPrint, setSelectedReceiptForPrint] = useState<Receipt | null>(null);
 
+  const primaryCurrency = receipts[0]?.currency || "RWF";
   // Financial Stats
   const totalAmountReceived = receipts.reduce((acc, r) => acc + r.amount_received, 0);
 
@@ -124,7 +123,7 @@ export default function ReceiptsPage() {
               Total Revenue Collected
             </p>
             <p className="text-3xl font-black text-green-700">
-              {formatCurrency(totalAmountReceived)}
+              {formatCurrency(totalAmountReceived, primaryCurrency)}
             </p>
             <p className="text-xs text-gray-400 mt-2 font-medium">Settled to bank/momo</p>
           </motion.div>
@@ -258,7 +257,7 @@ export default function ReceiptsPage() {
 
                       {/* Amount Received */}
                       <td className="px-6 py-5 font-black text-green-700 text-base">
-                        {formatCurrency(rec.amount_received)}
+                        {formatCurrency(rec.amount_received, rec.currency || "RWF")}
                       </td>
 
                       {/* Payment Status */}
@@ -275,7 +274,7 @@ export default function ReceiptsPage() {
                         </span>
                         {rec.remaining_balance > 0 && (
                           <span className="text-[10px] text-red-600 block mt-0.5 font-semibold">
-                            Rem: {formatCurrency(rec.remaining_balance)}
+                            Rem: {formatCurrency(rec.remaining_balance, rec.currency || "RWF")}
                           </span>
                         )}
                       </td>

@@ -3,9 +3,10 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { BedDouble, Calendar, ClipboardList, Printer, TrendingUp, Flame, Wallet, CheckCircle2, Clock } from "lucide-react";
+import { BedDouble, ClipboardList, Printer, TrendingUp, Flame, Wallet } from "lucide-react";
 import { useHotel } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
+import { getSaunaCollectedAmount, isActiveSaunaSession } from "@/lib/financeCalculations";
 
 function RevenueBar({ label, value, total, color }: { label: string; value: number; total: number; color: string }) {
   const pct = total > 0 ? Math.round((value / total) * 100) : 0;
@@ -26,7 +27,7 @@ function RevenueBar({ label, value, total, color }: { label: string; value: numb
 }
 
 export default function AccountantDashboardPage() {
-  const { bookings, conferenceBookings, dailySalesReport, dailySalesHistory, currentUser, saunaBookings, customerAdvances } = useHotel();
+  const { bookings, conferenceBookings, dailySalesReport, dailySalesHistory, saunaBookings, customerAdvances } = useHotel();
   const { lang } = useLanguage();
   const [dateFilter, setDateFilter] = useState("all");
   
@@ -47,7 +48,7 @@ export default function AccountantDashboardPage() {
   // Valid bookings (Confirmed or Paid)
   const filteredBookings = bookings.filter(b => b.status !== "Cancelled" && isDateMatch(b.advanceDate || b.checkIn));
   const filteredConferences = conferenceBookings.filter(c => c.status !== "Declined" && isDateMatch(c.date));
-  const filteredSauna = saunaBookings.filter(s => s.status === "Confirmed" && isDateMatch(s.date));
+  const filteredSauna = saunaBookings.filter(s => isActiveSaunaSession(s.status) && isDateMatch(s.date));
   const filteredAdvances = customerAdvances.filter(a => isDateMatch(a.depositDate));
   
   // Total Cash Inflow (Advance Deposits Paid + Direct Advances + Conferences Paid)
@@ -58,7 +59,7 @@ export default function AccountantDashboardPage() {
 
   const directAdvancesInflow = filteredAdvances.reduce((s, a) => s + (a.totalAmount || 0), 0);
   const conferenceRevenue = filteredConferences.reduce((s, c) => s + ((c as any).amount || 0), 0);
-  const saunaRevenue = filteredSauna.reduce((s, b) => s + (b.amount || 0), 0);
+  const saunaRevenue = filteredSauna.reduce((s, b) => s + getSaunaCollectedAmount(b), 0);
   
   // POS dining revenue
   const diningRevenue = dailySalesHistory
@@ -223,8 +224,8 @@ export default function AccountantDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filteredSauna.map((s) => (
-                  <tr key={s.id} className="hover:bg-gold/5 transition-colors">
+                {filteredSauna.map((s, idx) => (
+                  <tr key={`${s.id || "sauna"}-${idx}`} className="hover:bg-gold/5 transition-colors">
                     <td className="px-6 py-4 font-bold text-gray-500 text-xs">{s.date}</td>
                     <td className="px-6 py-4 font-bold text-gray-800">
                       {s.guestName}
@@ -259,8 +260,8 @@ export default function AccountantDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filteredConferences.map((cb) => (
-                  <tr key={cb.id} className="hover:bg-gold/5 transition-colors">
+                {filteredConferences.map((cb, idx) => (
+                  <tr key={`${cb.id || "conf"}-${idx}`} className="hover:bg-gold/5 transition-colors">
                     <td className="px-6 py-4 font-bold text-gray-500 text-xs">{cb.date}</td>
                     <td className="px-6 py-4 font-bold text-gray-800">
                       {cb.eventType}
@@ -307,10 +308,10 @@ export default function AccountantDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {customerAdvances.map((adv) => {
+                {customerAdvances.map((adv, idx) => {
                   const rem = adv.balanceRemaining !== undefined ? adv.balanceRemaining : Math.max(0, adv.totalAmount - adv.consumedAmount);
                   return (
-                    <tr key={adv.id} className="hover:bg-amber-50/30 transition-colors">
+                    <tr key={`${adv.id || "adv"}-${idx}`} className="hover:bg-amber-50/30 transition-colors">
                       <td className="px-6 py-4 font-bold text-gray-900">
                         {adv.guestName}
                         {adv.phone && <span className="block text-xs font-normal text-gray-400">{adv.phone}</span>}

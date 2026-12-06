@@ -2,17 +2,19 @@
 
 import { useHotel } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
+import { getSaunaEarnedAmount, isActiveSaunaSession } from "@/lib/financeCalculations";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  Users, Calendar, BedDouble, CheckCircle, DollarSign,
+  Users, Calendar, CheckCircle, DollarSign,
   ClipboardList, CreditCard, UserCog, ChevronRight,
   TrendingUp, TrendingDown, BarChart3, X, FileText,
   Hotel, ConciergeBell, ArrowUpRight, ArrowDownRight,
   Layers, CalendarDays, Star, Flame,
-  Plus, Trash2, Key, Shield, AlertCircle, Loader2,
+  Plus, Trash2, Key, AlertCircle, Loader2,
 } from "lucide-react";
 import Link from "next/link";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
+import { createPortal } from "react-dom";
 
 export default function AdminDashboardPage() {
   const {
@@ -36,6 +38,17 @@ export default function AdminDashboardPage() {
   // ── Reports Panel ────────────────────────────────────────────────
   const [showReports, setShowReports] = useState(false);
   const [reportTab, setReportTab] = useState<"daily" | "monthly" | "reception">("daily");
+
+  useEffect(() => {
+    if (!showReports) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowReports(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showReports]);
 
   // ── Date Filtering (for stats) ───────────────────────────────────
   const [selectedMonth, setSelectedMonth] = useState("all");
@@ -80,9 +93,9 @@ export default function AdminDashboardPage() {
       }
     });
     saunaBookings.forEach(s => {
-      if (s.status === "Confirmed" && s.date) {
+      if (isActiveSaunaSession(s.status) && s.date) {
         const month = s.date.substring(0, 7);
-        reportMap[month] = (reportMap[month] || 0) + (s.amount || 0);
+        reportMap[month] = (reportMap[month] || 0) + getSaunaEarnedAmount(s);
       }
     });
     conferenceBookings.forEach(c => {
@@ -118,7 +131,7 @@ export default function AdminDashboardPage() {
   const todayBookings = bookings.filter(b => b.checkIn === today);
   const todayConferences = conferenceBookings.filter(b => b.date === today);
   const todaySauna = saunaBookings.filter(s => s.date === today);
-  const todaySaunaRevenue = todaySauna.filter(s => s.status === "Confirmed").reduce((s, b) => s + (b.amount || 0), 0);
+  const todaySaunaRevenue = todaySauna.reduce((s, b) => s + getSaunaEarnedAmount(b), 0);
   const todayPosRevenue = (dailySalesHistory || []).filter(h => h.date?.startsWith(today)).reduce((s, h) => s + (h.totalSales || 0), 0);
   const todayOtherRevenue = otherRevenues.filter(r => r.date?.startsWith(today)).reduce((s, r) => s + (r.amount || 0), 0);
   const todayRevenue =
@@ -132,7 +145,7 @@ export default function AdminDashboardPage() {
   const monthBookings = bookings.filter(b => b.checkIn.startsWith(thisMonth));
   const monthSauna = saunaBookings.filter(s => s.date.startsWith(thisMonth));
   const monthRevenue = monthBookings.filter(b => b.status === "Confirmed").reduce((s, b) => s + (b.amount || 0), 0);
-  const monthSaunaRevenue = monthSauna.filter(s => s.status === "Confirmed").reduce((s, b) => s + (b.amount || 0), 0);
+  const monthSaunaRevenue = monthSauna.reduce((s, b) => s + getSaunaEarnedAmount(b), 0);
   const monthPosRevenue = (dailySalesHistory || []).filter(h => h.date?.startsWith(thisMonth)).reduce((s, h) => s + (h.totalSales || 0), 0);
   const monthExpenses = expenses.filter(e => e.date.startsWith(thisMonth)).reduce((s, e) => s + (e.amount || 0), 0);
   const monthOtherRevenue = otherRevenues.filter(r => r.date.startsWith(thisMonth)).reduce((s, r) => s + (r.amount || 0), 0);
@@ -155,7 +168,7 @@ export default function AdminDashboardPage() {
 
   const totalRevenueCalc =
     filteredBookings.filter(b => b.status === "Confirmed").reduce((s, b) => s + (b.amount || 0), 0) +
-    filteredSaunaBookings.filter(s => s.status === "Confirmed").reduce((s, b) => s + (b.amount || 0), 0) +
+    filteredSaunaBookings.reduce((s, b) => s + getSaunaEarnedAmount(b), 0) +
     filteredConfBookings.filter(c => c.status === "Confirmed").reduce((s, c) => s + ((c as any).amount || 0), 0) +
     filteredDailySales.reduce((s, h) => s + (h.totalSales || 0), 0) +
     filteredOtherRevenues.reduce((s, r) => s + (r.amount || 0), 0);
@@ -273,7 +286,11 @@ export default function AdminDashboardPage() {
             <UserCog size={22} className="text-gold" />
             <div>
               <h2 className="text-2xl font-black text-black">{d.staffAccounts}</h2>
-              <p className="text-xs text-gray-400 font-medium mt-0.5">Manage administrators, managers, cashiers, receptionists & accountants</p>
+              <p className="text-xs text-gray-400 font-medium mt-0.5">
+                {lang === "rw"
+                  ? "Gucunga abayobozi, ababitsi, abakira abashyitsi n'abacungamari"
+                  : "Manage administrators, managers, cashiers, receptionists & accountants"}
+              </p>
             </div>
           </div>
           {currentUser?.role === "admin" && (
@@ -295,10 +312,14 @@ export default function AdminDashboardPage() {
           <table className="w-full text-left text-sm">
             <thead className="bg-white text-gray-400 border-b-2 border-gray-100">
               <tr>
-                <th className="px-6 py-5 font-bold uppercase tracking-widest text-xs">Name / Display</th>
+                <th className="px-6 py-5 font-bold uppercase tracking-widest text-xs">
+                  {lang === "rw" ? "Izina" : "Name / Display"}
+                </th>
                 <th className="px-6 py-5 font-bold uppercase tracking-widest text-xs">{d.role}</th>
                 <th className="px-6 py-5 font-bold uppercase tracking-widest text-xs">{d.email}</th>
-                <th className="px-6 py-5 font-bold uppercase tracking-widest text-xs text-right">Actions</th>
+                <th className="px-6 py-5 font-bold uppercase tracking-widest text-xs text-right">
+                  {lang === "rw" ? "Ibikorwa" : "Actions"}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -345,7 +366,7 @@ export default function AdminDashboardPage() {
                         >
                           {d.view} →
                         </Link>
-                        {(currentUser?.role === "admin" || currentUser?.role === "manager") && (
+                        {(currentUser?.role === "admin" || (currentUser?.role === "manager" && staff.role !== "admin")) && (
                           <Link
                             href={`/${lang}/dashboard/change-password?email=${encodeURIComponent(staff.email)}`}
                             title="Reset password for this user"
@@ -470,7 +491,7 @@ export default function AdminDashboardPage() {
                     <option value="cashier">Cashier</option>
                     <option value="receptionist">Receptionist</option>
                     <option value="accountant">Accountant</option>
-                    <option value="admin">Administrator</option>
+                    {currentUser?.role === "admin" && <option value="admin">Administrator</option>}
                   </select>
                 </div>
 
@@ -585,22 +606,24 @@ export default function AdminDashboardPage() {
       </div>
 
       {/* ── Reports Slide-Over Panel ── */}
-      <AnimatePresence>
-        {showReports && (
-          <>
-            {/* Backdrop */}
-            <motion.div
-              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              onClick={() => setShowReports(false)}
-              className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm"
-            />
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {showReports && (
+              <>
+                {/* Backdrop */}
+                <motion.div
+                  initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                  onClick={() => setShowReports(false)}
+                  className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-sm"
+                />
 
-            {/* Panel */}
-            <motion.aside
-              initial={{ x: "100%" }} animate={{ x: 0 }} exit={{ x: "100%" }}
-              transition={{ type: "spring", stiffness: 320, damping: 32 }}
-              className="fixed top-0 right-0 z-50 h-screen w-full max-w-[480px] bg-white shadow-[-40px_0_80px_rgba(0,0,0,0.18)] flex flex-col"
-            >
+                {/* Panel */}
+                <motion.aside
+                  initial={{ x: "100%" }} animate={{ x: 0 }} exit={{ x: "100%" }}
+                  transition={{ type: "spring", stiffness: 320, damping: 32 }}
+                  className="fixed top-0 right-0 z-[70] h-screen w-full max-w-[480px] bg-white shadow-[-40px_0_80px_rgba(0,0,0,0.18)] flex flex-col"
+                >
               {/* Panel Header */}
               <div className="bg-black px-6 py-5 flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-3">
@@ -990,10 +1013,12 @@ export default function AdminDashboardPage() {
                   {(d as any).fullReports || "Full Reports"} <ChevronRight size={12} />
                 </Link>
               </div>
-            </motion.aside>
-          </>
+                </motion.aside>
+              </>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
     </>
   );
 }

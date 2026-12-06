@@ -78,7 +78,6 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [vendorConfig, setVendorConfig] = useState<VendorInfo>(DEFAULT_VENDOR);
-  const [dataLoaded, setDataLoaded] = useState(false);
 
   // 1. Initial Local Cache Hydration (IndexedDB)
   useEffect(() => {
@@ -100,14 +99,13 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
   // 2. Fetch live data from backend (only when authenticated)
   const loadFinanceData = useCallback(async () => {
     if (!auth.currentUser) {
-      setDataLoaded(true);
       return;
     }
     try {
       const safeJson = async (res: Response): Promise<any> => {
         try {
           return await res.json();
-        } catch (e) {
+        } catch {
           return {};
         }
       };
@@ -144,16 +142,16 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       }
     } catch (e) {
       console.warn("Could not load live finance data (offline fallback active):", e);
-    } finally {
-      setDataLoaded(true);
     }
   }, []);
 
   useEffect(() => {
-    loadFinanceData();
+    queueMicrotask(() => {
+      void loadFinanceData();
+    });
     const unsubAuth = onAuthStateChanged(auth, (user) => {
       if (user) {
-        loadFinanceData();
+        void loadFinanceData();
       }
     });
     return unsubAuth;
@@ -191,7 +189,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       issue_date: input.issue_date || todayStr,
       due_date: input.due_date || defaultDueDate,
       status: initialStatus,
-      currency: input.currency || "USD",
+      currency: input.currency || "RWF",
       vendor: input.vendor || vendorConfig,
       customer: input.customer,
       items: calculatedItems,
@@ -329,7 +327,18 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       throw new Error(`Invoice ${payment.invoice_number} not found.`);
     }
 
+    const balanceDue = round2(Math.max(0, targetInvoice.summary.balance_due));
+    if (balanceDue <= 0) {
+      throw new Error(`Invoice ${payment.invoice_number} is already fully paid.`);
+    }
+
     const amountReceived = round2(payment.amount_received);
+    if (amountReceived > balanceDue) {
+      throw new Error(
+        `Payment amount cannot exceed remaining balance due (${balanceDue.toLocaleString()} ${targetInvoice.currency || "RWF"}).`
+      );
+    }
+
     const newTotalPaid = round2(targetInvoice.summary.amount_paid + amountReceived);
     const newBalanceDue = round2(Math.max(0, targetInvoice.summary.grand_total - newTotalPaid));
     const newStatus: InvoiceStatus = newBalanceDue <= 0 ? "PAID" : "PARTIALLY_PAID";
@@ -365,6 +374,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       invoice_reference_id: targetInvoice.invoice_number,
       order_id: targetInvoice.order_id,
       payment_date: formattedDate,
+      currency: targetInvoice.currency || "RWF",
       payment_method: payment.payment_method,
       transaction_reference: txnRef,
       amount_received: amountReceived,
@@ -435,10 +445,11 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     const nights = Math.max(1, Math.round((d2.getTime() - d1.getTime()) / (1000 * 3600 * 24)));
 
     const roomsCount = booking.numberOfRooms || 1;
+    const discount = booking.discount || 0;
     const unitPrice =
       booking.price && booking.price > 0
         ? booking.price
-        : Math.round(booking.amount / (nights * roomsCount));
+        : Math.round((booking.amount + discount) / (nights * roomsCount));
 
     const itemInput = {
       item_id: `ROOM-${booking.roomType.substring(0, 2).toUpperCase()}`,
@@ -447,7 +458,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       }: ${booking.checkIn} to ${booking.checkOut})`,
       quantity: nights * roomsCount,
       unit_price: unitPrice,
-      discount_amount: 0,
+      discount_amount: discount,
       tax_rate_percent: 18,
     };
 
@@ -458,8 +469,8 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       customer: {
         customer_id: `CUST-${booking.id.replace(/^(MH|HH)-\d{4}-/, "")}`,
         name: booking.guestName,
-        email: `${booking.guestName.toLowerCase().replace(/\s+/g, ".")}@example.com`,
-        phone: booking.phone || "+250 788 000 000",
+        email: "",
+        phone: booking.phone || "",
         address: "Hollywood Hotel Guest",
       },
       items: [itemInput],

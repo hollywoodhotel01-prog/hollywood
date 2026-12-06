@@ -1,15 +1,23 @@
 import { NextResponse } from 'next/server';
-import { getSheet } from '@/lib/googleSheets';
-import { requireStaff } from '@/lib/apiAuth';
+import {
+  getSheet,
+  getSheetRows,
+  invalidateSheetCache,
+  loadSheetHeaderRow,
+  sanitizeSheetText,
+  unsanitizeSheetText,
+  withSheetRetry,
+} from '@/lib/googleSheets';
+import { getOptionalStaff, requireStaff } from '@/lib/apiAuth';
 
 export async function GET(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ['admin', 'manager', 'receptionist', 'accountant']);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
     const sheet = await getSheet('Bookings');
-    await sheet.loadHeaderRow();
-    const rows = await sheet.getRows();
+    await loadSheetHeaderRow(sheet);
+    const rows = await getSheetRows(sheet, { useCache: true });
     const seenIds = new Set<string>();
     const bookings = rows.map((row: any, idx: number) => {
       const amount = parseFloat(row.get('Amount') || '0') || 0;
@@ -32,6 +40,7 @@ export async function GET(req: Request) {
       return {
         id: uniqueId,
         guestName: row.get('GuestName'),
+        phone: unsanitizeSheetText(row.get('Phone')),
         roomType: row.get('RoomType'),
         numberOfRooms: parseInt(row.get('NumberOfRooms') || '1', 10),
         checkIn: row.get('CheckInDate'),
@@ -66,40 +75,53 @@ export async function POST(req: Request) {
     const discount = Math.max(0, Number(body.discount ?? 0) || 0);
 
     const sheet = await getSheet('Bookings');
-    await sheet.loadHeaderRow();
-    const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount'].filter(h => !sheet.headerValues.includes(h));
+    await loadSheetHeaderRow(sheet);
+    const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount', 'Phone'].filter(h => !sheet.headerValues.includes(h));
     if (needed.length > 0) {
-      await sheet.setHeaderRow([...sheet.headerValues, ...needed]);
+      await withSheetRetry(() => sheet.setHeaderRow([...sheet.headerValues, ...needed]));
+      invalidateSheetCache('Bookings');
     }
-    const existingRows = await sheet.getRows();
+    const existingRows = await getSheetRows(sheet);
     const existingIds = new Set(existingRows.map((r: any) => String(r.get('BookingID') || '')));
     let bookingId = String(body.id);
     while (existingIds.has(bookingId)) {
       bookingId = `${body.id}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
     }
 
-    const paymentStatus = body.paymentStatus || 'Full Paid';
-    const advancePaid = body.advancePaid !== undefined ? Math.max(0, Number(body.advancePaid) || 0) : (paymentStatus === 'Full Paid' ? amount : 0);
+    const staff = await getOptionalStaff(req);
+    const status = staff ? (body.status || 'Pending') : 'Pending';
+    const paymentStatus = staff ? (body.paymentStatus || 'Full Paid') : 'Not Yet Paid';
+    const advancePaid = staff
+      ? (body.advancePaid !== undefined
+          ? Math.max(0, Number(body.advancePaid) || 0)
+          : paymentStatus === 'Full Paid'
+          ? amount
+          : 0)
+      : 0;
     const advanceDate = body.advanceDate || body.checkIn || new Date().toISOString().split('T')[0];
 
-    await sheet.addRow({
-      BookingID: bookingId,
-      GuestName: body.guestName,
-      RoomType: body.roomType,
-      NumberOfRooms: body.numberOfRooms || 1,
-      CheckInDate: body.checkIn,
-      CheckOutDate: body.checkOut,
-      Amount: amount,
-      Status: body.status || 'Pending',
-      PaymentMethod: body.paymentMethod || 'Cash',
-      PaymentStatus: paymentStatus,
-      Price: price,
-      Days: days,
-      Discount: discount,
-      AdvancePaid: advancePaid,
-      AdvanceDate: advanceDate,
-      ConsumedAmount: body.consumedAmount || 0,
-    });
+    await withSheetRetry(() =>
+      sheet.addRow({
+        BookingID: bookingId,
+        GuestName: body.guestName,
+        Phone: sanitizeSheetText(body.phone || ''),
+        RoomType: body.roomType,
+        NumberOfRooms: body.numberOfRooms || 1,
+        CheckInDate: body.checkIn,
+        CheckOutDate: body.checkOut,
+        Amount: amount,
+        Status: status,
+        PaymentMethod: body.paymentMethod || 'Cash',
+        PaymentStatus: paymentStatus,
+        Price: price,
+        Days: days,
+        Discount: discount,
+        AdvancePaid: advancePaid,
+        AdvanceDate: advanceDate,
+        ConsumedAmount: body.consumedAmount || 0,
+      })
+    );
+    invalidateSheetCache('Bookings');
     return NextResponse.json({ success: true, id: bookingId });
   } catch (e: any) {
     return NextResponse.json({ success: false, error: e.message }, { status: 500 });
@@ -107,22 +129,24 @@ export async function POST(req: Request) {
 }
 
 export async function PUT(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ['admin', 'manager', 'receptionist', 'accountant']);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
     const body = await req.json();
     const sheet = await getSheet('Bookings');
-    await sheet.loadHeaderRow();
-    const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount'].filter(h => !sheet.headerValues.includes(h));
+    await loadSheetHeaderRow(sheet);
+    const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount', 'Phone'].filter(h => !sheet.headerValues.includes(h));
     if (needed.length > 0) {
-      await sheet.setHeaderRow([...sheet.headerValues, ...needed]);
+      await withSheetRetry(() => sheet.setHeaderRow([...sheet.headerValues, ...needed]));
+      invalidateSheetCache('Bookings');
     }
-    const rows = await sheet.getRows();
+    const rows = await getSheetRows(sheet);
     const rowToUpdate = rows.find((r: any) => r.get('BookingID') === body.id);
     
     if (rowToUpdate) {
       if (body.status) rowToUpdate.set('Status', body.status);
+      if (body.phone !== undefined) rowToUpdate.set('Phone', sanitizeSheetText(body.phone));
       if (body.numberOfRooms !== undefined) rowToUpdate.set('NumberOfRooms', body.numberOfRooms);
       if (body.amount !== undefined) rowToUpdate.set('Amount', body.amount);
       if (body.price !== undefined) rowToUpdate.set('Price', body.price);
@@ -133,7 +157,8 @@ export async function PUT(req: Request) {
       if (body.advancePaid !== undefined) rowToUpdate.set('AdvancePaid', body.advancePaid);
       if (body.advanceDate) rowToUpdate.set('AdvanceDate', body.advanceDate);
       if (body.consumedAmount !== undefined) rowToUpdate.set('ConsumedAmount', body.consumedAmount);
-      await rowToUpdate.save();
+      await withSheetRetry(() => rowToUpdate.save());
+      invalidateSheetCache('Bookings');
       return NextResponse.json({ success: true });
     } else {
       return NextResponse.json({ success: false, error: "Booking not found" }, { status: 404 });
@@ -144,7 +169,7 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ['admin', 'manager', 'receptionist']);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -153,11 +178,12 @@ export async function DELETE(req: Request) {
     if (!id) return NextResponse.json({ success: false, error: 'ID required' }, { status: 400 });
 
     const sheet = await getSheet('Bookings');
-    const rows = await sheet.getRows();
+    const rows = await getSheetRows(sheet);
     const targetRow = rows.find((r: any) => r.get('BookingID') === id);
 
     if (targetRow) {
-      await targetRow.delete();
+      await withSheetRetry(() => targetRow.delete());
+      invalidateSheetCache('Bookings');
     }
 
     return NextResponse.json({ success: true });

@@ -98,3 +98,16 @@ export async function requireStaff(
     };
   }
 }
+
+/**
+ * Optionally verify a staff Bearer token. Returns `AuthenticatedStaff` if valid,
+ * or `null` when no valid staff Bearer token is present.
+ */
+export async function getOptionalStaff(req: Request): Promise<AuthenticatedStaff | null> {
+  const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return null;
+  }
+  const result = await requireStaff(req);
+  return result.staff ?? null;
+}

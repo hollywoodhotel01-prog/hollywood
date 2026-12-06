@@ -52,7 +52,7 @@ export default function ContactPage() {
           setFormStatus("success");
           setFormData({ name: "", email: "", phone: "", message: "" });
           return;
-        } catch (_) {}
+        } catch {}
       }
       setErrorMessage(err.message || "An unexpected error occurred. Please try again.");
       setFormStatus("error");

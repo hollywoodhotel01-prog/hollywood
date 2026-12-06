@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { BedDouble, CheckCircle, Clock, AlertCircle, Users, Calendar, LogOut, ClipboardList, ImageIcon, X, BarChart3, TrendingUp, DollarSign, Flame, Sparkles, Plus, Edit2, ShieldCheck, Check, Phone } from "lucide-react";
-import { useHotel, SaunaBooking, DEFAULT_SAUNA_PRICE, Booking } from "@/context/HotelContext";
+import { BedDouble, CheckCircle, Clock, AlertCircle, Users, Calendar, LogOut, ClipboardList, X, BarChart3, TrendingUp, DollarSign, Flame, Sparkles, Plus, Edit2, Check } from "lucide-react";
+import { useHotel, SaunaBooking, DEFAULT_SAUNA_PRICE, Booking, ConferenceBooking } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
-import { ROOM_CATEGORIES, getCategoryPrice, getCategoryPriceStatus } from "@/lib/roomCategories";
+import { ROOM_CATEGORIES, getCategoryPriceStatus, roomMatchesCategory } from "@/lib/roomCategories";
+import { getSaunaEarnedAmount, isActiveSaunaSession } from "@/lib/financeCalculations";
 
 const statusColor: Record<string, string> = {
   Available: "bg-green-50 text-green-700 border-green-200",
@@ -26,6 +27,7 @@ export default function ReceptionistDashboardPage() {
     roomsData, 
     inHouseGuests, 
     conferenceBookings, 
+    addConferenceBooking,
     updateConferenceBooking, 
     addInHouseGuest, 
     checkOutGuest, 
@@ -39,12 +41,15 @@ export default function ReceptionistDashboardPage() {
     deleteSaunaBooking,
     updateCategoryPrice,
     editRoom,
+    updateRoomStatus,
+    dailySalesHistory,
   } = useHotel();
   const { dict } = useLanguage();
   const d = dict.dashboard as any;
 
   const [activeTab, setActiveTab] = useState<"frontdesk" | "sauna" | "reports">("frontdesk");
   const [form, setForm] = useState({ fullName: "", idNumber: "", phone: "", nationality: "", roomAssigned: "", guestCount: "1", checkIn: "", checkOut: "", discount: "0", customRate: "", amountPaid: "", paymentMethod: "Cash" });
+  const [linkedBookingId, setLinkedBookingId] = useState<string>("");
   const [formStatus, setFormStatus] = useState<"idle" | "submitting" | "success">("idle");
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [roomPriceEdit, setRoomPriceEdit] = useState<string>("");
@@ -52,9 +57,31 @@ export default function ReceptionistDashboardPage() {
   const [roomFilter, setRoomFilter] = useState<string | null>(null);
   const [insightsDate, setInsightsDate] = useState(new Date().toISOString().split("T")[0]);
 
-  // Pending Room Booking Fix Price Modal State
+  // Pending Room Booking Fix Price / Room Assignment Modal State
   const [fixingRoomBooking, setFixingRoomBooking] = useState<Booking | null>(null);
-  const [roomFixForm, setRoomFixForm] = useState({ price: "", amount: "" });
+  const [roomFixForm, setRoomFixForm] = useState({ price: "", amount: "", roomAssigned: "" });
+
+  // Conference / Event Pricing & Walk-In State
+  const [fixingEvent, setFixingEvent] = useState<ConferenceBooking | null>(null);
+  const [eventFixForm, setEventFixForm] = useState({
+    amount: "0",
+    paymentMethod: "Cash",
+    paymentStatus: "Not Yet Paid" as "Full Paid" | "Partially Paid" | "Not Yet Paid",
+    status: "Confirmed" as "Pending" | "Confirmed" | "Declined",
+  });
+  const [newEventModal, setNewEventModal] = useState(false);
+  const [newEventForm, setNewEventForm] = useState({
+    contactName: "",
+    phone: "",
+    eventType: "Corporate Conference / Meeting",
+    guests: 50,
+    date: new Date().toISOString().split("T")[0],
+    amount: 0,
+    paymentMethod: "Cash",
+    paymentStatus: "Not Yet Paid" as "Full Paid" | "Partially Paid" | "Not Yet Paid",
+    requirements: "",
+    status: "Confirmed" as "Pending" | "Confirmed" | "Declined",
+  });
 
   // Sauna Controller State
   const [fixingSauna, setFixingSauna] = useState<SaunaBooking | null>(null);
@@ -128,30 +155,71 @@ export default function ReceptionistDashboardPage() {
 
   const getMonthlyReports = () => {
     const map: Record<string, any> = {};
-    const getM = (dStr: string) => {
+    const ensureMonth = (dStr: string) => {
       try {
+        if (!dStr) return null;
         const d = new Date(dStr);
-        return isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
-      } catch { return null; }
+        if (isNaN(d.getTime())) return null;
+        const m = d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+        if (!map[m]) {
+          map[m] = {
+            month: m,
+            totalGuests: 0,
+            totalAmount: 0,
+            bookings: 0,
+            events: 0,
+            saunaCount: 0,
+            saunaAmount: 0,
+            posAmount: 0,
+            rawDate: new Date(d.getFullYear(), d.getMonth(), 1),
+          };
+        }
+        return map[m];
+      } catch {
+        return null;
+      }
     };
-    
-    bookings.filter(b => b.status === "Confirmed").forEach(b => {
-      const m = getM(b.checkIn);
-      if (!m) return;
-      if (!map[m]) map[m] = { month: m, totalGuests: 0, totalAmount: 0, bookings: 0, events: 0, rawDate: new Date(b.checkIn) };
-      map[m].totalAmount += b.amount || 0;
-      map[m].bookings += 1;
-      map[m].totalGuests += 1;
+
+    bookings
+      .filter((b) => b.status !== "Cancelled" && b.status !== "Pending")
+      .forEach((b) => {
+        const entry = ensureMonth(b.checkIn);
+        if (!entry) return;
+        entry.totalAmount += b.amount || 0;
+        entry.bookings += 1;
+        entry.totalGuests += 1;
+      });
+
+    conferenceBookings
+      .filter((c) => c.status === "Confirmed")
+      .forEach((c) => {
+        const entry = ensureMonth(c.date);
+        if (!entry) return;
+        entry.events += 1;
+        entry.totalAmount += (c as any).amount || 0;
+        entry.totalGuests += c.guests || 0;
+      });
+
+    saunaBookings
+      .filter((s) => isActiveSaunaSession(s.status))
+      .forEach((s) => {
+        const entry = ensureMonth(s.date);
+        if (!entry) return;
+        const amt = getSaunaEarnedAmount(s);
+        entry.saunaCount += 1;
+        entry.saunaAmount += amt;
+        entry.totalAmount += amt;
+        entry.totalGuests += s.guests || 1;
+      });
+
+    (dailySalesHistory || []).forEach((pos) => {
+      const entry = ensureMonth(pos.date);
+      if (!entry) return;
+      const sales = pos.totalSales || 0;
+      entry.posAmount += sales;
+      entry.totalAmount += sales;
     });
-    
-    conferenceBookings.filter(c => c.status === "Confirmed").forEach(c => {
-      const m = getM(c.date);
-      if (!m) return;
-      if (!map[m]) map[m] = { month: m, totalGuests: 0, totalAmount: 0, bookings: 0, events: 0, rawDate: new Date(c.date) };
-      map[m].events += 1;
-      map[m].totalGuests += c.guests || 0;
-    });
-    
+
     return Object.values(map).sort((a: any, b: any) => b.rawDate.getTime() - a.rawDate.getTime());
   };
   const generatedReports = getMonthlyReports();
@@ -174,7 +242,9 @@ export default function ReceptionistDashboardPage() {
             ? "Partially Paid"
             : "Not Yet Paid";
         const todayStr = new Date().toISOString().split("T")[0];
-        const existingBooking = bookings.find(b => b.status === "Pending" && b.guestName.toLowerCase().trim() === form.fullName.toLowerCase().trim());
+        const existingBooking = linkedBookingId
+          ? bookings.find((b) => b.id === linkedBookingId)
+          : undefined;
         
         if (existingBooking) {
           updateBooking(existingBooking.id, {
@@ -212,6 +282,7 @@ export default function ReceptionistDashboardPage() {
         }
       }
       addInHouseGuest({ ...form, guestCount: parseInt(form.guestCount) || 1 });
+      setLinkedBookingId("");
       setForm({ fullName: "", idNumber: "", phone: "", nationality: "", roomAssigned: "", guestCount: "1", checkIn: "", checkOut: "", discount: "0", customRate: "", amountPaid: "", paymentMethod: "Cash" });
       setFormStatus("success");
       setTimeout(() => setFormStatus("idle"), 3000);
@@ -242,8 +313,8 @@ export default function ReceptionistDashboardPage() {
 
   // Sauna Controller Metrics
   const pendingSaunaCount = saunaBookings.filter(s => s.status === "Pending").length;
-  const confirmedSaunaToday = saunaBookings.filter(s => s.status === "Confirmed" && s.date === insightsDate).length;
-  const totalSaunaRevenue = saunaBookings.filter(s => s.status === "Confirmed").reduce((sum, s) => sum + (s.amount || 0), 0);
+  const confirmedSaunaToday = saunaBookings.filter(s => isActiveSaunaSession(s.status) && s.date === insightsDate).length;
+  const totalSaunaRevenue = saunaBookings.reduce((sum, s) => sum + getSaunaEarnedAmount(s), 0);
 
   const handleOpenFixModal = (booking: SaunaBooking) => {
     setFixingSauna(booking);
@@ -536,31 +607,48 @@ export default function ReceptionistDashboardPage() {
                           )}
                         </td>
                         <td className="px-6 py-4 text-right">
-                          {needsPrice ? (
-                            <button
-                              onClick={() => {
-                                const days = b.days || 1;
-                                const rooms = b.numberOfRooms || 1;
-                                const suggestedPrice = price > 0 ? price : 0;
-                                const suggestedAmt = suggestedPrice > 0 ? Math.max(0, days * suggestedPrice * rooms - (b.discount || 0)) : 0;
-                                setFixingRoomBooking(b);
-                                setRoomFixForm({
-                                  price: String(suggestedPrice),
-                                  amount: String(suggestedAmt),
-                                });
-                              }}
-                              className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all shadow-sm cursor-pointer"
-                            >
-                              <Edit2 size={13} /> Fix Price &amp; Confirm
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() => updateBooking(b.id, { status: "Confirmed" })}
-                              className="inline-flex items-center gap-1.5 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all shadow-sm cursor-pointer"
-                            >
-                              <CheckCircle size={14} /> Confirm
-                            </button>
-                          )}
+                          {(() => {
+                            const openConfirmModal = () => {
+                              const days = b.days || 1;
+                              const rooms = b.numberOfRooms || 1;
+                              const suggestedPrice = price > 0 ? price : 0;
+                              const suggestedAmt =
+                                b.amount && b.amount > 0 && !needsPrice
+                                  ? b.amount
+                                  : suggestedPrice > 0
+                                  ? Math.max(0, days * suggestedPrice * rooms - (b.discount || 0))
+                                  : 0;
+                              const cat = ROOM_CATEGORIES.find((c) => roomMatchesCategory(b.roomType, c));
+                              const defaultRoomId =
+                                roomsData.find(
+                                  (r) =>
+                                    r.status === "Available" &&
+                                    (r.type.toLowerCase().trim() === b.roomType.toLowerCase().trim() ||
+                                      (cat ? roomMatchesCategory(r.type, cat) : false))
+                                )?.id || "";
+                              setFixingRoomBooking(b);
+                              setRoomFixForm({
+                                price: String(suggestedPrice),
+                                amount: String(suggestedAmt),
+                                roomAssigned: defaultRoomId,
+                              });
+                            };
+                            return needsPrice ? (
+                              <button
+                                onClick={openConfirmModal}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all shadow-sm cursor-pointer"
+                              >
+                                <Edit2 size={13} /> Fix Price &amp; Confirm
+                              </button>
+                            ) : (
+                              <button
+                                onClick={openConfirmModal}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all shadow-sm cursor-pointer"
+                              >
+                                <CheckCircle size={14} /> Confirm &amp; Assign
+                              </button>
+                            );
+                          })()}
                         </td>
                       </tr>
                     );
@@ -622,8 +710,8 @@ export default function ReceptionistDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {saunaBookings.filter(s => s.status === "Pending").map((s) => (
-                    <tr key={s.id} className="hover:bg-amber-50/30 transition-colors">
+                  {saunaBookings.filter(s => s.status === "Pending").map((s, idx) => (
+                    <tr key={`${s.id || "sauna"}-${idx}`} className="hover:bg-amber-50/30 transition-colors">
                       <td className="px-6 py-4 font-black text-black">{s.id}</td>
                       <td className="px-6 py-4">
                         <p className="font-bold text-black">{s.guestName}</p>
@@ -671,13 +759,22 @@ export default function ReceptionistDashboardPage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 mb-10">
             {/* Conference Bookings */}
             <div id="events" className="bg-white rounded-3xl border-2 border-gray-100 shadow-[0_20px_50px_rgba(0,0,0,0.05)] overflow-hidden">
-              <div className="p-6 border-b-2 border-gray-100 bg-gray-50/50 flex items-center gap-3">
-                <Calendar size={20} className="text-gold" />
-                <h2 className="text-xl font-black text-black">{d.upcomingEvents}</h2>
+              <div className="p-6 border-b-2 border-gray-100 bg-gray-50/50 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <Calendar size={20} className="text-gold" />
+                  <h2 className="text-xl font-black text-black">{d.upcomingEvents}</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNewEventModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-black hover:bg-gold hover:text-black text-white rounded-xl font-bold text-xs transition-colors cursor-pointer"
+                >
+                  <Plus size={14} /> New Event
+                </button>
               </div>
               <div className="divide-y divide-gray-100">
-                {conferenceBookings.slice(0, 6).map((cb) => (
-                  <div key={cb.id} className="px-6 py-4 hover:bg-gold/5 transition-colors">
+                {conferenceBookings.slice(0, 6).map((cb, idx) => (
+                  <div key={`${cb.id || "event"}-${idx}`} className="px-6 py-4 hover:bg-gold/5 transition-colors">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
@@ -686,6 +783,17 @@ export default function ReceptionistDashboardPage() {
                         </div>
                         <p className="text-xs text-gray-500 font-medium">{cb.phone} · {cb.date}</p>
                         <p className="text-xs text-gray-400 mt-0.5">{cb.eventType} — {cb.guests} guests</p>
+                        <div className="mt-1 flex items-center gap-2 flex-wrap">
+                          {cb.amount && cb.amount > 0 ? (
+                            <span className="text-xs font-black text-green-700 bg-green-50 px-2 py-0.5 rounded border border-green-200">
+                              RWF {cb.amount.toLocaleString()} ({cb.paymentStatus || "Not Yet Paid"})
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded border border-amber-200">
+                              Price Pending
+                            </span>
+                          )}
+                        </div>
                         {cb.requirements && (
                           <p className="text-xs text-gray-400 italic mt-0.5 truncate" title={cb.requirements}>
                             &ldquo;{cb.requirements}&rdquo;
@@ -693,6 +801,21 @@ export default function ReceptionistDashboardPage() {
                         )}
                       </div>
                       <div className="flex flex-col items-end gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFixingEvent(cb);
+                            setEventFixForm({
+                              amount: String(cb.amount || 0),
+                              paymentMethod: cb.paymentMethod || "Cash",
+                              paymentStatus: cb.paymentStatus || "Not Yet Paid",
+                              status: cb.status,
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-[11px] font-black uppercase tracking-wider cursor-pointer"
+                        >
+                          <Edit2 size={11} /> {cb.amount && cb.amount > 0 ? "Edit Price" : "Fix Price"}
+                        </button>
                         <select
                           value={cb.status}
                           onChange={(e) => {
@@ -738,6 +861,49 @@ export default function ReceptionistDashboardPage() {
                 <form onSubmit={handleCheckIn} className="space-y-4">
                   <div className="flex flex-col gap-4">
                     <div>
+                      <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">
+                        Link Existing Booking (Optional)
+                      </label>
+                      <select
+                        value={linkedBookingId}
+                        onChange={(e) => {
+                          const bid = e.target.value;
+                          setLinkedBookingId(bid);
+                          if (!bid) return;
+                          const b = bookings.find((bk) => bk.id === bid);
+                          if (b) {
+                            const cat = ROOM_CATEGORIES.find((c) => roomMatchesCategory(b.roomType, c));
+                            const candidateRoom = roomsData.find(
+                              (r) =>
+                                (r.status === "Booked" || r.status === "Available") &&
+                                (r.type.toLowerCase().trim() === b.roomType.toLowerCase().trim() ||
+                                  (cat ? roomMatchesCategory(r.type, cat) : false))
+                            );
+                            setForm((prev) => ({
+                              ...prev,
+                              fullName: b.guestName || prev.fullName,
+                              phone: b.phone || prev.phone,
+                              checkIn: b.checkIn || prev.checkIn,
+                              checkOut: b.checkOut || prev.checkOut,
+                              discount: String(b.discount || 0),
+                              amountPaid: b.advancePaid && b.advancePaid > 0 ? String(b.advancePaid) : prev.amountPaid,
+                              roomAssigned: candidateRoom?.id || prev.roomAssigned,
+                            }));
+                          }
+                        }}
+                        className={`${inputClass} appearance-none`}
+                      >
+                        <option value="">Walk-in / No Linked Booking</option>
+                        {bookings
+                          .filter((b) => b.status === "Pending" || b.status === "Confirmed")
+                          .map((b, idx) => (
+                            <option key={`${b.id || "booking"}-${idx}`} value={b.id}>
+                              {b.id} — {b.guestName} ({b.roomType}, {b.status})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div>
                       <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.fullName}</label>
                       <input required type="text" value={form.fullName} onChange={e => setForm({...form, fullName: e.target.value})} className={inputClass} placeholder={d.fullName} />
                     </div>
@@ -757,12 +923,12 @@ export default function ReceptionistDashboardPage() {
                       <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.roomNo}</label>
                       <select required value={form.roomAssigned} onChange={e => setForm({...form, roomAssigned: e.target.value, customRate: ""})} className={`${inputClass} appearance-none`}>
                         <option value="">{d.selectRoom}</option>
-                        {roomsData.filter(r => r.status === "Available").map(r => {
+                        {roomsData.filter(r => r.status === "Available" || r.status === "Booked").map(r => {
                           const catPrice = getCategoryPriceStatus(r.type, roomsData).price;
                           const rPrice = r.price !== undefined && r.price > 0 ? r.price : catPrice;
                           return (
                             <option key={r.id} value={r.id}>
-                              {r.id} — {r.type} ({rPrice && rPrice > 0 ? `RWF ${rPrice.toLocaleString()}/night` : "Price Not Fixed"})
+                              {r.id} — {r.type} ({r.status === "Booked" ? "Booked · " : ""}{rPrice && rPrice > 0 ? `RWF ${rPrice.toLocaleString()}/night` : "Price Not Fixed"})
                             </option>
                           );
                         })}
@@ -866,7 +1032,7 @@ export default function ReceptionistDashboardPage() {
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {inHouseGuests.map((guest, i) => (
-                    <motion.tr key={guest.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: i * 0.05 }} className="hover:bg-gold/5 transition-colors">
+                    <motion.tr key={`${guest.id || "guest"}-${i}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: i * 0.05 }} className="hover:bg-gold/5 transition-colors">
                       <td className="px-6 py-5 whitespace-nowrap">
                         <p className="font-bold text-black">{guest.fullName}</p>
                         <p className="text-xs text-gray-400 font-medium">{guest.idNumber}</p>
@@ -1011,8 +1177,8 @@ export default function ReceptionistDashboardPage() {
                 <tbody className="divide-y divide-gray-100">
                   {saunaBookings
                     .filter(s => saunaFilter === "all" ? true : s.status === saunaFilter)
-                    .map((s) => (
-                      <tr key={s.id} className="hover:bg-amber-50/20 transition-colors">
+                    .map((s, idx) => (
+                      <tr key={`${s.id || "sauna"}-${idx}`} className="hover:bg-amber-50/20 transition-colors">
                         <td className="px-6 py-4 font-black text-black">{s.id}</td>
                         <td className="px-6 py-4">
                           <p className="font-bold text-black">{s.guestName}</p>
@@ -1168,6 +1334,22 @@ export default function ReceptionistDashboardPage() {
                         </div>
                         <span className="font-black text-black">{report.events}</span>
                       </div>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2 text-gray-500">
+                          <Flame size={16} /> <span className="font-bold text-sm">Sauna Sessions</span>
+                        </div>
+                        <span className="font-black text-black">
+                          {report.saunaCount} (RWF {(report.saunaAmount || 0).toLocaleString()})
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2 text-gray-500">
+                          <Sparkles size={16} /> <span className="font-bold text-sm">POS Sales</span>
+                        </div>
+                        <span className="font-black text-black">
+                          RWF {(report.posAmount || 0).toLocaleString()}
+                        </span>
+                      </div>
                       <div className="pt-4 border-t-2 border-gray-50 flex items-center justify-between">
                         <div className="flex items-center gap-2 text-gray-500">
                           <DollarSign size={16} className="text-gold" /> <span className="font-bold text-sm">{d.revenue}</span>
@@ -1272,8 +1454,8 @@ export default function ReceptionistDashboardPage() {
                         <h3 className="text-lg font-black text-black mb-3 border-b-2 border-gray-100 pb-2">{d.guestInfo}</h3>
                         {guestsInRoom.length > 0 ? (
                           <div className="space-y-3">
-                            {guestsInRoom.map(guest => (
-                              <div key={guest.id} className="bg-blue-50/50 p-4 rounded-xl border border-blue-100">
+                            {guestsInRoom.map((guest, idx) => (
+                              <div key={`${guest.id || "guest"}-${idx}`} className="bg-blue-50/50 p-4 rounded-xl border border-blue-100">
                                 <p className="font-black text-blue-900 text-lg mb-1">{guest.fullName}</p>
                                 <div className="grid grid-cols-2 gap-2 text-sm text-blue-800">
                                   <p><span className="font-bold">ID:</span> {guest.idNumber}</p>
@@ -1749,7 +1931,7 @@ export default function ReceptionistDashboardPage() {
             >
               <div className="flex items-center justify-between pb-4 mb-4 border-b border-gray-100">
                 <div>
-                  <h3 className="font-heading font-black text-xl text-black">Fix Room Price &amp; Confirm</h3>
+                  <h3 className="font-heading font-black text-xl text-black">Confirm Booking &amp; Assign Room</h3>
                   <p className="text-xs text-gray-500 font-bold">
                     {fixingRoomBooking.id} • {fixingRoomBooking.guestName} ({fixingRoomBooking.numberOfRooms || 1}x {fixingRoomBooking.roomType}, {fixingRoomBooking.days || 1}d)
                   </p>
@@ -1767,6 +1949,9 @@ export default function ReceptionistDashboardPage() {
                   const price = Math.max(0, parseFloat(roomFixForm.price) || 0);
                   const amount = Math.max(0, parseFloat(roomFixForm.amount) || 0);
                   updateBooking(fixingRoomBooking.id, { price, amount, status: "Confirmed" });
+                  if (roomFixForm.roomAssigned) {
+                    updateRoomStatus(roomFixForm.roomAssigned, "Booked");
+                  }
                   setFixingRoomBooking(null);
                 }}
                 className="space-y-4"
@@ -1786,6 +1971,7 @@ export default function ReceptionistDashboardPage() {
                       const rooms = fixingRoomBooking.numberOfRooms || 1;
                       const disc = fixingRoomBooking.discount || 0;
                       setRoomFixForm({
+                        ...roomFixForm,
                         price: e.target.value,
                         amount: String(Math.max(0, days * p * rooms - disc)),
                       });
@@ -1806,6 +1992,25 @@ export default function ReceptionistDashboardPage() {
                     className={`${inputClass} font-black text-green-700 bg-green-50`}
                   />
                 </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+                    Assign Room (Sets room status to Booked)
+                  </label>
+                  <select
+                    value={roomFixForm.roomAssigned}
+                    onChange={(e) => setRoomFixForm({ ...roomFixForm, roomAssigned: e.target.value })}
+                    className={inputClass}
+                  >
+                    <option value="">Confirm without assigning specific room yet</option>
+                    {roomsData
+                      .filter((r) => r.status === "Available")
+                      .map((r) => (
+                        <option key={r.id} value={r.id}>
+                          Room {r.id} — {r.type}
+                        </option>
+                      ))}
+                  </select>
+                </div>
                 <div className="flex gap-3 pt-2">
                   <button
                     type="button"
@@ -1818,8 +2023,212 @@ export default function ReceptionistDashboardPage() {
                     type="submit"
                     className="w-2/3 py-3 rounded-xl bg-green-600 hover:bg-green-700 text-white font-black text-sm uppercase tracking-wider shadow-md"
                   >
-                    Fix Price &amp; Confirm
+                    Confirm &amp; Assign
                   </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+
+        {/* New Walk-In Event Modal */}
+        {newEventModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-3xl p-6 md:p-8 max-w-lg w-full shadow-2xl border-2 border-gray-100 max-h-[90vh] overflow-y-auto"
+            >
+              <div className="flex items-center justify-between pb-4 mb-4 border-b border-gray-100">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 bg-black text-gold rounded-xl">
+                    <Calendar size={20} />
+                  </div>
+                  <div>
+                    <h3 className="font-heading font-black text-xl text-black">New Walk-In Event</h3>
+                    <p className="text-xs text-gray-500 font-bold">Conference Hall or Garden Marquee</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNewEventModal(false)}
+                  className="p-2 text-gray-400 hover:text-black rounded-xl hover:bg-gray-100"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await addConferenceBooking({
+                    contactName: newEventForm.contactName.trim(),
+                    phone: newEventForm.phone.trim(),
+                    eventType: newEventForm.eventType,
+                    guests: Math.max(1, Number(newEventForm.guests) || 1),
+                    date: newEventForm.date,
+                    amount: Math.max(0, Number(newEventForm.amount) || 0),
+                    paymentMethod: newEventForm.paymentMethod,
+                    paymentStatus: newEventForm.paymentStatus,
+                    requirements: newEventForm.requirements,
+                    status: newEventForm.status,
+                  });
+                  setNewEventModal(false);
+                  setNewEventForm({
+                    contactName: "",
+                    phone: "",
+                    eventType: "Corporate Conference / Meeting",
+                    guests: 50,
+                    date: new Date().toISOString().split("T")[0],
+                    amount: 0,
+                    paymentMethod: "Cash",
+                    paymentStatus: "Not Yet Paid",
+                    requirements: "",
+                    status: "Confirmed",
+                  });
+                }}
+                className="space-y-4"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Contact Name *</label>
+                    <input required type="text" value={newEventForm.contactName} onChange={(e) => setNewEventForm({ ...newEventForm, contactName: e.target.value })} className={inputClass} placeholder="Client / Organization" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Phone *</label>
+                    <input required type="tel" value={newEventForm.phone} onChange={(e) => setNewEventForm({ ...newEventForm, phone: e.target.value })} className={inputClass} placeholder="+250..." />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Event Type *</label>
+                    <input required type="text" value={newEventForm.eventType} onChange={(e) => setNewEventForm({ ...newEventForm, eventType: e.target.value })} className={inputClass} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Date *</label>
+                    <input required type="date" value={newEventForm.date} onChange={(e) => setNewEventForm({ ...newEventForm, date: e.target.value })} className={inputClass} />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Guests</label>
+                    <input required type="number" min="1" value={newEventForm.guests} onChange={(e) => setNewEventForm({ ...newEventForm, guests: parseInt(e.target.value, 10) || 1 })} className={inputClass} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Total Amount (RWF)</label>
+                    <input type="number" min="0" value={newEventForm.amount} onChange={(e) => setNewEventForm({ ...newEventForm, amount: parseFloat(e.target.value) || 0 })} className={`${inputClass} font-black text-green-700 bg-green-50`} />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Method</label>
+                    <select value={newEventForm.paymentMethod} onChange={(e) => setNewEventForm({ ...newEventForm, paymentMethod: e.target.value })} className={inputClass}>
+                      <option value="Cash">Cash</option>
+                      <option value="Mobile Money">Mobile Money</option>
+                      <option value="Bank Transfer">Bank Transfer</option>
+                      <option value="Card">Card</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Payment</label>
+                    <select value={newEventForm.paymentStatus} onChange={(e) => setNewEventForm({ ...newEventForm, paymentStatus: e.target.value as any })} className={inputClass}>
+                      <option value="Not Yet Paid">Not Yet Paid</option>
+                      <option value="Partially Paid">Partially Paid</option>
+                      <option value="Full Paid">Full Paid</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Status</label>
+                    <select value={newEventForm.status} onChange={(e) => setNewEventForm({ ...newEventForm, status: e.target.value as any })} className={inputClass}>
+                      <option value="Confirmed">Confirmed</option>
+                      <option value="Pending">Pending</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Requirements</label>
+                  <input type="text" value={newEventForm.requirements} onChange={(e) => setNewEventForm({ ...newEventForm, requirements: e.target.value })} className={inputClass} placeholder="Projector, buffet, marquee setup..." />
+                </div>
+                <div className="flex gap-3 pt-2">
+                  <button type="button" onClick={() => setNewEventModal(false)} className="w-1/3 py-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-black font-bold text-sm">Cancel</button>
+                  <button type="submit" className="w-2/3 py-3 rounded-xl bg-black hover:bg-gray-900 text-white font-black text-sm uppercase tracking-wider shadow-md">Save Event</button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+
+        {/* Fix Event Price Modal */}
+        {fixingEvent && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-3xl p-6 md:p-8 max-w-md w-full shadow-2xl border-2 border-gray-100"
+            >
+              <div className="flex items-center justify-between pb-4 mb-4 border-b border-gray-100">
+                <div>
+                  <h3 className="font-heading font-black text-xl text-black">Set Event Price</h3>
+                  <p className="text-xs text-gray-500 font-bold">
+                    {fixingEvent.id} • {fixingEvent.contactName} ({fixingEvent.guests} guests)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFixingEvent(null)}
+                  className="p-2 text-gray-400 hover:text-black rounded-xl hover:bg-gray-100"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await updateConferenceBooking(fixingEvent.id, {
+                    amount: Math.max(0, parseFloat(eventFixForm.amount) || 0),
+                    paymentMethod: eventFixForm.paymentMethod,
+                    paymentStatus: eventFixForm.paymentStatus,
+                    status: eventFixForm.status,
+                  });
+                  setFixingEvent(null);
+                }}
+                className="space-y-4"
+              >
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Total Amount (RWF)</label>
+                  <input required type="number" min="0" value={eventFixForm.amount} onChange={(e) => setEventFixForm({ ...eventFixForm, amount: e.target.value })} className={`${inputClass} font-black text-green-700 bg-green-50`} />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Payment Method</label>
+                    <select value={eventFixForm.paymentMethod} onChange={(e) => setEventFixForm({ ...eventFixForm, paymentMethod: e.target.value })} className={inputClass}>
+                      <option value="Cash">Cash</option>
+                      <option value="Mobile Money">Mobile Money</option>
+                      <option value="Bank Transfer">Bank Transfer</option>
+                      <option value="Card">Card</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Payment Status</label>
+                    <select value={eventFixForm.paymentStatus} onChange={(e) => setEventFixForm({ ...eventFixForm, paymentStatus: e.target.value as any })} className={inputClass}>
+                      <option value="Not Yet Paid">Not Yet Paid</option>
+                      <option value="Partially Paid">Partially Paid</option>
+                      <option value="Full Paid">Full Paid</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Status</label>
+                  <select value={eventFixForm.status} onChange={(e) => setEventFixForm({ ...eventFixForm, status: e.target.value as any })} className={inputClass}>
+                    <option value="Confirmed">Confirmed</option>
+                    <option value="Pending">Pending</option>
+                    <option value="Declined">Declined</option>
+                  </select>
+                </div>
+                <div className="flex gap-3 pt-2">
+                  <button type="button" onClick={() => setFixingEvent(null)} className="w-1/3 py-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-black font-bold text-sm">Cancel</button>
+                  <button type="submit" className="w-2/3 py-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-black text-sm uppercase tracking-wider shadow-md">Save Price</button>
                 </div>
               </form>
             </motion.div>

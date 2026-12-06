@@ -58,13 +58,13 @@ function ensureEnvLoaded() {
   if (!process.env.FIREBASE_SERVICE_ACCOUNT_KEY) {
     try {
       dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
-    } catch (_) {}
+    } catch {}
     try {
       dotenv.config({ path: path.resolve(process.cwd(), ".env") });
-    } catch (_) {}
+    } catch {}
     try {
       dotenv.config();
-    } catch (_) {}
+    } catch {}
   }
 }
 

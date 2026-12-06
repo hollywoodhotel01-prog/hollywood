@@ -1,14 +1,21 @@
 import { NextResponse } from 'next/server';
-import { getSheet } from '@/lib/googleSheets';
+import {
+  getSheet,
+  getSheetRows,
+  invalidateSheetCache,
+  loadSheetHeaderRow,
+  withSheetRetry,
+} from '@/lib/googleSheets';
 import { requireStaff } from '@/lib/apiAuth';
 
 export async function GET(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ["admin", "manager", "accountant"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
     const sheet = await getSheet('Receipts');
-    const rows = await sheet.getRows();
+    await loadSheetHeaderRow(sheet);
+    const rows = await getSheetRows(sheet, { useCache: true });
     const receipts = rows.map((row: any) => {
       let customer = { customer_id: '', name: '', email: '' };
       let vendor = { name: '', email: '', phone: '', address: '', tax_id: '' };
@@ -26,6 +33,7 @@ export async function GET(req: Request) {
         invoice_reference_id: row.get('InvoiceReferenceID'),
         order_id: row.get('OrderID'),
         payment_date: row.get('PaymentDate'),
+        currency: row.get('Currency') || 'RWF',
         payment_method: row.get('PaymentMethod'),
         transaction_reference: row.get('TransactionReference'),
         amount_received: parseFloat(row.get('AmountReceived') || '0'),
@@ -46,7 +54,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ["admin", "manager", "accountant"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -55,24 +63,33 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Receipt ID and receipt_number are required' }, { status: 400 });
     }
     const sheet = await getSheet('Receipts');
-    await sheet.addRow({
-      ID: body.id,
-      ReceiptNumber: body.receipt_number,
-      InvoiceReferenceID: body.invoice_reference_id,
-      OrderID: body.order_id || '',
-      PaymentDate: body.payment_date,
-      PaymentMethod: body.payment_method,
-      TransactionReference: body.transaction_reference,
-      AmountReceived: body.amount_received,
-      TotalInvoiceAmount: body.total_invoice_amount,
-      TotalPaidToDate: body.total_paid_to_date,
-      RemainingBalance: body.remaining_balance,
-      PaymentStatus: body.payment_status,
-      Notes: body.notes || '',
-      CreatedAt: body.created_at || new Date().toISOString(),
-      CustomerJSON: JSON.stringify(body.customer || {}),
-      VendorJSON: JSON.stringify(body.vendor || {})
-    });
+    await loadSheetHeaderRow(sheet);
+    if (!sheet.headerValues.includes('Currency')) {
+      await withSheetRetry(() => sheet.setHeaderRow([...sheet.headerValues, 'Currency']));
+      invalidateSheetCache('Receipts');
+    }
+    await withSheetRetry(() =>
+      sheet.addRow({
+        ID: body.id,
+        ReceiptNumber: body.receipt_number,
+        InvoiceReferenceID: body.invoice_reference_id,
+        OrderID: body.order_id || '',
+        PaymentDate: body.payment_date,
+        Currency: body.currency || 'RWF',
+        PaymentMethod: body.payment_method,
+        TransactionReference: body.transaction_reference,
+        AmountReceived: body.amount_received,
+        TotalInvoiceAmount: body.total_invoice_amount,
+        TotalPaidToDate: body.total_paid_to_date,
+        RemainingBalance: body.remaining_balance,
+        PaymentStatus: body.payment_status,
+        Notes: body.notes || '',
+        CreatedAt: body.created_at || new Date().toISOString(),
+        CustomerJSON: JSON.stringify(body.customer || {}),
+        VendorJSON: JSON.stringify(body.vendor || {})
+      })
+    );
+    invalidateSheetCache('Receipts');
     return NextResponse.json({ success: true });
   } catch (e: any) {
     return NextResponse.json({ success: false, error: e.message }, { status: 500 });

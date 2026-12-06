@@ -37,7 +37,8 @@ class SyncEngine {
   private lastError: string | null = null;
   private listeners: Set<SyncStateListener> = new Set();
   private refreshCallbacks: Set<RefreshCallback> = new Set();
-  private heartbeatTimer: any = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private consecutiveFailures: number = 0;
 
   constructor() {
     if (typeof window !== "undefined") {
@@ -53,16 +54,18 @@ class SyncEngine {
       const lastSync = await getMetadata<string>("lastSyncTime");
       if (lastSync) this.lastSyncedAt = lastSync;
       await this.updatePendingCount();
-    } catch (_) {}
+    } catch {
+      // IndexedDB unavailable in restricted environments
+    }
 
     // Listen to browser network state events
     window.addEventListener("online", () => this.handleNetworkChange(true));
     window.addEventListener("offline", () => this.handleNetworkChange(false));
 
-    // Periodic heartbeat check (every 20s) to verify actual internet access
+    // Periodic heartbeat check (every 60s) to verify actual internet access
     this.heartbeatTimer = setInterval(() => {
       this.checkConnectivity();
-    }, 20000);
+    }, 60000);
 
     // Initial check and auto-sync if pending items exist
     this.checkConnectivity().then(() => {
@@ -78,7 +81,7 @@ class SyncEngine {
       this.pendingCount = items.length;
       this.notify();
       return this.pendingCount;
-    } catch (_) {
+    } catch {
       return 0;
     }
   }
@@ -87,6 +90,9 @@ class SyncEngine {
     if (online) {
       // Confirm real internet connectivity before declaring fully online
       const trulyOnline = await this.pingConnectivity();
+      if (trulyOnline) {
+        this.consecutiveFailures = 0;
+      }
       this.isOnline = trulyOnline;
       this.notify();
       if (trulyOnline) {
@@ -100,50 +106,71 @@ class SyncEngine {
   }
 
   /**
-   * Lightweight ping to verify real server reachability.
+   * Lightweight ping to verify real server reachability without hitting external APIs.
    */
   public async pingConnectivity(): Promise<boolean> {
     if (typeof window === "undefined") return true;
     if (!navigator.onLine) return false;
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 6000);
+
     try {
-      // Use rooms API with cache bust and short timeout
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
-      const res = await fetch(`/api/rooms?_ping=${Date.now()}`, {
+      const res = await fetch(`/api/health?_ping=${Date.now()}`, {
         method: "HEAD",
+        cache: "no-store",
         signal: controller.signal,
       });
+      if (res.ok) return true;
+    } catch {
+      // Fall through to static asset probe
+    } finally {
       clearTimeout(timeoutId);
-      return res.status < 500;
-    } catch (e) {
-      // Try fallback to favicon or manifest
-      try {
-        const fallbackRes = await fetch(`/manifest.webmanifest?_ping=${Date.now()}`, {
-          method: "HEAD",
-          cache: "no-store",
-        });
-        return fallbackRes.ok;
-      } catch {
-        return false;
-      }
+    }
+
+    const fallbackController = new AbortController();
+    const fallbackTimeoutId = setTimeout(() => fallbackController.abort(), 5000);
+
+    try {
+      const fallbackRes = await fetch(`/favicon.ico?_ping=${Date.now()}`, {
+        method: "HEAD",
+        cache: "no-store",
+        signal: fallbackController.signal,
+      });
+      return fallbackRes.ok;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(fallbackTimeoutId);
     }
   }
 
   public async checkConnectivity(): Promise<boolean> {
     if (typeof window === "undefined") return true;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      return this.isOnline;
+    }
+
     const wasOnline = this.isOnline;
     const isNowOnline = await this.pingConnectivity();
 
-    if (wasOnline !== isNowOnline) {
-      this.isOnline = isNowOnline;
-      this.notify();
-      if (isNowOnline) {
+    if (isNowOnline) {
+      this.consecutiveFailures = 0;
+      if (!wasOnline) {
+        this.isOnline = true;
+        this.notify();
         await this.processSyncQueue();
       }
+      return true;
     }
 
-    return isNowOnline;
+    this.consecutiveFailures++;
+    if (wasOnline && (!navigator.onLine || this.consecutiveFailures >= 2)) {
+      this.isOnline = false;
+      this.notify();
+    }
+
+    return this.isOnline;
   }
 
   /**
@@ -152,7 +179,7 @@ class SyncEngine {
   public async queueMutation(
     endpoint: string,
     method: "POST" | "PUT" | "DELETE",
-    payload: any,
+    payload: unknown,
     description: string
   ): Promise<SyncQueueItem> {
     const item = await addToSyncQueue({
@@ -235,9 +262,10 @@ class SyncEngine {
             // Server error 5xx: keep in queue for next retry
             throw new Error(`Server returned HTTP ${res.status}`);
           }
-        } catch (itemErr: any) {
+        } catch (itemErr: unknown) {
           failed++;
-          const errorMessage = itemErr?.message || "Network request failed";
+          const errorMessage =
+            itemErr instanceof Error ? itemErr.message : "Network request failed";
           await updateSyncQueueItem(item.id, {
             status: "failed",
             retries: item.retries + 1,
@@ -266,9 +294,9 @@ class SyncEngine {
         // Notify app to refresh live data across all contexts
         await this.triggerRefreshCallbacks();
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("processSyncQueue global error:", err);
-      this.lastError = err?.message || "Sync error";
+      this.lastError = err instanceof Error ? err.message : "Sync error";
     } finally {
       this.isSyncing = false;
       await this.updatePendingCount();

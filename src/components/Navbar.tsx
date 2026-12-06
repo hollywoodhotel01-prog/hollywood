@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
-import { Menu, X, Globe, ArrowUpRight, Phone, Smartphone } from "lucide-react";
+import { Menu, X, Globe, ArrowUpRight, Phone, Smartphone, ShieldCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { usePwaInstall } from "@/context/PwaInstallContext";
 
@@ -70,6 +70,10 @@ export default function Navbar({ lang, dict }: { lang: string; dict: NavDict }) 
     const currentPathWithoutLang = pathname.replace(new RegExp(`^/${lang}`), "");
     router.push(`/${newLang}${currentPathWithoutLang}`);
   };
+
+  if (pathname?.includes("/dashboard")) {
+    return null;
+  }
 
   return (
     <>
@@ -255,6 +259,19 @@ export default function Navbar({ lang, dict }: { lang: string; dict: NavDict }) 
                     </Link>
                   );
                 })}
+                <Link
+                  href={`/${lang}/login`}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={`flex items-center justify-between py-4 font-heading text-2xl transition-colors ${
+                    pathname === `/${lang}/login` ? "text-[#11110F] font-medium" : "text-[#11110F]/65 active:text-[#11110F]"
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <ShieldCheck size={20} className="text-[#9A7426]" />
+                    <span>{lang === "rw" ? "Abakozi (Staff)" : "Staff"}</span>
+                  </span>
+                  {pathname === `/${lang}/login` && <span className="w-1.5 h-1.5 rounded-full bg-[#D4A441]" />}
+                </Link>
               </nav>
 
               <div className="pt-8 space-y-3">

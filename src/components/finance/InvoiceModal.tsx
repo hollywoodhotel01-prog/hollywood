@@ -23,7 +23,6 @@ import {
   Receipt as ReceiptIcon,
   Sparkles,
   DollarSign,
-  Calendar,
   User,
   CheckCircle,
 } from "lucide-react";
@@ -59,14 +58,13 @@ export default function InvoiceModal({
 
   const [issueDate, setIssueDate] = useState("");
   const [dueDate, setDueDate] = useState("");
-  const [currency, setCurrency] = useState<CurrencyCode>("USD");
+  const [currency, setCurrency] = useState<CurrencyCode>("RWF");
   const [paymentTerms, setPaymentTerms] = useState("Net 14");
   const [paymentInstructions, setPaymentInstructions] = useState("");
   const [notes, setNotes] = useState("");
   const [orderId, setOrderId] = useState("");
   const [globalDiscount, setGlobalDiscount] = useState<number>(0);
   const [shippingFee, setShippingFee] = useState<number>(0);
-  const [status, setStatus] = useState<InvoiceStatus>("ISSUED");
 
   const [items, setItems] = useState<EditableLineItem[]>([
     {
@@ -81,69 +79,70 @@ export default function InvoiceModal({
 
   // Populate state when editing or opening
   useEffect(() => {
-    if (invoiceToEdit) {
-      setCustomerId(invoiceToEdit.customer.customer_id);
-      setCustomerName(invoiceToEdit.customer.name);
-      setCustomerEmail(invoiceToEdit.customer.email);
-      setCustomerPhone(invoiceToEdit.customer.phone || "");
-      setCustomerAddress(invoiceToEdit.customer.address || "");
-      setCustomerTaxId(invoiceToEdit.customer.tax_id || "");
-      setIssueDate(invoiceToEdit.issue_date);
-      setDueDate(invoiceToEdit.due_date);
-      setCurrency(invoiceToEdit.currency);
-      setPaymentTerms(invoiceToEdit.payment_terms);
-      setPaymentInstructions(invoiceToEdit.payment_instructions || "");
-      setNotes(invoiceToEdit.notes || "");
-      setOrderId(invoiceToEdit.order_id || "");
-      setGlobalDiscount(invoiceToEdit.global_discount || 0);
-      setShippingFee(invoiceToEdit.summary.shipping_fee || 0);
-      setStatus(invoiceToEdit.status);
-      setItems(
-        invoiceToEdit.items.map((it) => ({
-          item_id: it.item_id,
-          description: it.description,
-          quantity: it.quantity,
-          unit_price: it.unit_price,
-          discount_amount: it.discount_amount,
-          tax_rate_percent: it.tax_rate_percent,
-        }))
-      );
-    } else {
-      const now = new Date();
-      const today = now.toISOString().split("T")[0];
-      const due = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000)
-        .toISOString()
-        .split("T")[0];
+    if (!isOpen) return;
+    queueMicrotask(() => {
+      if (invoiceToEdit) {
+        setCustomerId(invoiceToEdit.customer.customer_id);
+        setCustomerName(invoiceToEdit.customer.name);
+        setCustomerEmail(invoiceToEdit.customer.email);
+        setCustomerPhone(invoiceToEdit.customer.phone || "");
+        setCustomerAddress(invoiceToEdit.customer.address || "");
+        setCustomerTaxId(invoiceToEdit.customer.tax_id || "");
+        setIssueDate(invoiceToEdit.issue_date);
+        setDueDate(invoiceToEdit.due_date);
+        setCurrency(invoiceToEdit.currency);
+        setPaymentTerms(invoiceToEdit.payment_terms);
+        setPaymentInstructions(invoiceToEdit.payment_instructions || "");
+        setNotes(invoiceToEdit.notes || "");
+        setOrderId(invoiceToEdit.order_id || "");
+        setGlobalDiscount(invoiceToEdit.global_discount || 0);
+        setShippingFee(invoiceToEdit.summary.shipping_fee || 0);
+        setItems(
+          invoiceToEdit.items.map((it) => ({
+            item_id: it.item_id,
+            description: it.description,
+            quantity: it.quantity,
+            unit_price: it.unit_price,
+            discount_amount: it.discount_amount,
+            tax_rate_percent: it.tax_rate_percent,
+          }))
+        );
+      } else {
+        const now = new Date();
+        const today = now.toISOString().split("T")[0];
+        const due = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000)
+          .toISOString()
+          .split("T")[0];
 
-      setCustomerId(`CUST-${Math.floor(100 + Math.random() * 900)}`);
-      setCustomerName("");
-      setCustomerEmail("");
-      setCustomerPhone("");
-      setCustomerAddress("");
-      setCustomerTaxId("");
-      setIssueDate(today);
-      setDueDate(due);
-      setCurrency("USD");
-      setPaymentTerms("Net 14");
-      setPaymentInstructions(
-        `Bank Transfer to ${vendorConfig.bank_name} A/C ${vendorConfig.account_number} or MTN MoMo: ${vendorConfig.momo_code}`
-      );
-      setNotes("Thank you for choosing Hollywood Hotel. We appreciate your business!");
-      setOrderId("");
-      setGlobalDiscount(0);
-      setShippingFee(0);
-      setStatus("ISSUED");
-      setItems([
-        {
-          item_id: "DR-01",
-          description: "Deluxe Room Accommodation",
-          quantity: 1,
-          unit_price: 120,
-          discount_amount: 0,
-          tax_rate_percent: 18,
-        },
-      ]);
-    }
+        setCustomerId(`CUST-${Math.floor(100 + Math.random() * 900)}`);
+        setCustomerName("");
+        setCustomerEmail("");
+        setCustomerPhone("");
+        setCustomerAddress("");
+        setCustomerTaxId("");
+        setIssueDate(today);
+        setDueDate(due);
+        setCurrency("RWF");
+        setPaymentTerms("Net 14");
+        setPaymentInstructions(
+          `Bank Transfer to ${vendorConfig.bank_name} A/C ${vendorConfig.account_number} or MTN MoMo: ${vendorConfig.momo_code}`
+        );
+        setNotes("Thank you for choosing Hollywood Hotel. We appreciate your business!");
+        setOrderId("");
+        setGlobalDiscount(0);
+        setShippingFee(0);
+        setItems([
+          {
+            item_id: "DR-01",
+            description: "Deluxe Room Accommodation",
+            quantity: 1,
+            unit_price: 120,
+            discount_amount: 0,
+            tax_rate_percent: 18,
+          },
+        ]);
+      }
+    });
   }, [invoiceToEdit, isOpen, vendorConfig]);
 
   if (!isOpen) return null;
@@ -214,7 +213,7 @@ export default function InvoiceModal({
     setCurrency("RWF");
     setCustomerName(booking.guestName);
     setCustomerPhone(booking.phone || "");
-    setCustomerEmail(`${booking.guestName.toLowerCase().replace(/\s+/g, ".")}@example.com`);
+    setCustomerEmail("");
     setCustomerId(`CUST-${booking.id.replace(/^(MH|HH)-\d{4}-/, "")}`);
 
     const d1 = new Date(booking.checkIn);
@@ -223,19 +222,21 @@ export default function InvoiceModal({
       1,
       Math.round((d2.getTime() - d1.getTime()) / (1000 * 3600 * 24))
     );
+    const roomsCount = booking.numberOfRooms || 1;
+    const discount = booking.discount || 0;
 
     const unitPrice =
       booking.price && booking.price > 0
         ? booking.price
-        : Math.round(booking.amount / nights);
+        : Math.round((booking.amount + discount) / (nights * roomsCount));
 
     setItems([
       {
         item_id: `ROOM-${booking.roomType.substring(0, 2).toUpperCase()}`,
-        description: `${booking.roomType} Accommodation (${nights} Night${nights > 1 ? "s" : ""}: ${booking.checkIn} to ${booking.checkOut})`,
-        quantity: nights,
+        description: `${roomsCount}x ${booking.roomType} Accommodation (${nights} Night${nights > 1 ? "s" : ""}: ${booking.checkIn} to ${booking.checkOut})`,
+        quantity: nights * roomsCount,
         unit_price: unitPrice,
-        discount_amount: 0,
+        discount_amount: discount,
         tax_rate_percent: 18,
       },
     ]);
@@ -259,7 +260,7 @@ export default function InvoiceModal({
       customer: {
         customer_id: customerId || `CUST-${Math.floor(100 + Math.random() * 900)}`,
         name: customerName,
-        email: customerEmail || "guest@hollywoodhotel.rw",
+        email: customerEmail.trim(),
         phone: customerPhone,
         address: customerAddress,
         tax_id: customerTaxId,

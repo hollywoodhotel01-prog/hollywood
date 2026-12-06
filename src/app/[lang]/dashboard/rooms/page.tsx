@@ -1,7 +1,7 @@
 "use client";
 
 import { motion, AnimatePresence } from "framer-motion";
-import { BedDouble, CheckCircle, AlertCircle, Filter, Search, Calendar, Plus, Pencil, Trash2, X, LayoutGrid, List, DollarSign, Edit2 } from "lucide-react";
+import { BedDouble, CheckCircle, AlertCircle, Search, Calendar, Plus, Pencil, Trash2, X, LayoutGrid, List, DollarSign, Edit2 } from "lucide-react";
 import { useHotel, RoomRecord, RoomStatus } from "@/context/HotelContext";
 import { ROOM_CATEGORIES, getCategoryPriceStatus, RoomCategory } from "@/lib/roomCategories";
 import { useState } from "react";

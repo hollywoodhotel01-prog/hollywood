@@ -39,7 +39,7 @@ export const HOTEL_SERVICE_PRESETS: ServicePreset[] = [
   { id: "CAT-01", name: "Executive Catering / Buffet (Per Person)", category: "Dining", unit_price: 35, tax_rate_percent: 18 },
   { id: "CB-01", name: "Coffee Break & Pastries Package", category: "Dining", unit_price: 12, tax_rate_percent: 18 },
   { id: "GYM-01", name: "Gym & Fitness Day Pass", category: "Wellness", unit_price: 15, tax_rate_percent: 18 },
-  { id: "SPA-01", name: "Spa & Soloon Full Body Treatment", category: "Wellness", unit_price: 60, tax_rate_percent: 18 },
+  { id: "SPA-01", name: "Spa & Salon Full Body Treatment", category: "Wellness", unit_price: 60, tax_rate_percent: 18 },
   { id: "TR-01", name: "Kigali Airport Shuttle Transfer", category: "Transport", unit_price: 75, tax_rate_percent: 18 },
   { id: "LND-01", name: "Express Guest Laundry Service", category: "Other", unit_price: 25, tax_rate_percent: 18 },
 ];
@@ -139,7 +139,7 @@ export function calculateInvoiceSummary(
 /**
  * Format currency display
  */
-export function formatCurrency(amount: number, currency: CurrencyCode = "USD"): string {
+export function formatCurrency(amount: number, currency: CurrencyCode = "RWF"): string {
   const formatted = new Intl.NumberFormat("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -224,4 +224,48 @@ export function generateTxnReference(method: PaymentMethod): string {
     default:
       return `TXN-${randomDigits}`;
   }
+}
+
+export interface SaunaRevenueInput {
+  status?: string;
+  paymentStatus?: string;
+  amount?: number;
+  price?: number;
+  guests?: number;
+  paidAmount?: number;
+}
+
+/**
+ * Returns true if a Sauna session is active/fulfilled for revenue tracking.
+ */
+export function isActiveSaunaSession(status?: string): boolean {
+  return status === "Confirmed" || status === "Completed";
+}
+
+/**
+ * Computes earned revenue for a Sauna session (Confirmed or Completed).
+ */
+export function getSaunaEarnedAmount(session: SaunaRevenueInput): number {
+  if (!isActiveSaunaSession(session.status)) return 0;
+  const amount = Number(session.amount || 0);
+  if (amount > 0) return Math.max(0, amount);
+  const price = Number(session.price || 0);
+  const guests = Math.max(1, Number(session.guests || 1));
+  return Math.max(0, price * guests);
+}
+
+/**
+ * Computes cash actually collected for a Sauna session based on paymentStatus.
+ */
+export function getSaunaCollectedAmount(session: SaunaRevenueInput): number {
+  if (!isActiveSaunaSession(session.status)) return 0;
+  const total = getSaunaEarnedAmount(session);
+  if (session.paymentStatus === "Full Paid") return total;
+  if (session.paymentStatus === "Partially Paid") {
+    if (session.paidAmount !== undefined) {
+      return Math.max(0, Number(session.paidAmount) || 0);
+    }
+    return Math.round(total / 2);
+  }
+  return 0;
 }

@@ -1,6 +1,14 @@
 import { NextResponse } from 'next/server';
-import { getOrCreateSheet } from '@/lib/googleSheets';
-import { requireStaff } from '@/lib/apiAuth';
+import {
+  getOrCreateSheet,
+  getSheetRows,
+  invalidateSheetCache,
+  loadSheetHeaderRow,
+  sanitizeSheetText,
+  unsanitizeSheetText,
+  withSheetRetry,
+} from '@/lib/googleSheets';
+import { getOptionalStaff, requireStaff } from '@/lib/apiAuth';
 
 export const dynamic = 'force-dynamic';
 
@@ -79,27 +87,28 @@ let memorySaunaBookings: any[] = [
 
 async function getSaunaSheet() {
   const sheet = await getOrCreateSheet('SaunaBookings', SAUNA_HEADERS);
-  await sheet.loadHeaderRow();
+  await loadSheetHeaderRow(sheet);
   const existing = sheet.headerValues || [];
   const missing = SAUNA_HEADERS.filter((h) => !existing.includes(h));
   if (missing.length > 0) {
-    await sheet.setHeaderRow([...existing, ...missing]);
+    await withSheetRetry(() => sheet.setHeaderRow([...existing, ...missing]));
+    invalidateSheetCache('SaunaBookings');
   }
   return sheet;
 }
 
 export async function GET(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ['admin', 'manager', 'receptionist', 'accountant', 'cashier']);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
     const sheet = await getSaunaSheet();
-    const rows = await sheet.getRows();
+    const rows = await getSheetRows(sheet, { useCache: true });
     const bookings = rows
       .map((row: any) => ({
         id: row.get('BookingID') || '',
         guestName: row.get('GuestName') || '',
-        phone: row.get('Phone') || '',
+        phone: unsanitizeSheetText(row.get('Phone')),
         date: row.get('Date') || '',
         timeSlot: row.get('TimeSlot') || '',
         guests: parseInt(row.get('Guests') || '1', 10) || 1,
@@ -132,12 +141,13 @@ export async function POST(req: Request) {
       bookingId = `SAUNA-${year}-${seq}`;
     }
 
+    const staff = await getOptionalStaff(req);
     const guests = parseInt(String(body.guests || '1'), 10) || 1;
     const price = parseFloat(String(body.price || '0')) || 0;
     const amount = body.amount !== undefined && body.amount > 0 ? parseFloat(String(body.amount)) : (price * guests);
-    const status = body.status || 'Pending';
+    const status = staff ? (body.status || 'Pending') : 'Pending';
     const paymentMethod = body.paymentMethod || 'Cash';
-    const paymentStatus = body.paymentStatus || 'Not Yet Paid';
+    const paymentStatus = staff ? (body.paymentStatus || 'Not Yet Paid') : 'Not Yet Paid';
     const createdAt = body.createdAt || new Date().toISOString();
 
     const newBooking = {
@@ -162,23 +172,26 @@ export async function POST(req: Request) {
     memorySaunaBookings = [newBooking, ...memorySaunaBookings.filter(b => b.id !== bookingId)];
 
     const sheet = await getSaunaSheet();
-    await sheet.addRow({
-      BookingID: newBooking.id,
-      GuestName: newBooking.guestName,
-      Phone: newBooking.phone,
-      Date: newBooking.date,
-      TimeSlot: newBooking.timeSlot,
-      Guests: newBooking.guests,
-      SessionType: newBooking.sessionType,
-      Status: newBooking.status,
-      Price: newBooking.price,
-      Amount: newBooking.amount,
-      PaymentMethod: newBooking.paymentMethod,
-      PaymentStatus: newBooking.paymentStatus,
-      Notes: newBooking.notes,
-      RoomNumber: newBooking.roomNumber,
-      CreatedAt: newBooking.createdAt,
-    });
+    await withSheetRetry(() =>
+      sheet.addRow({
+        BookingID: newBooking.id,
+        GuestName: newBooking.guestName,
+        Phone: sanitizeSheetText(newBooking.phone),
+        Date: newBooking.date,
+        TimeSlot: newBooking.timeSlot,
+        Guests: newBooking.guests,
+        SessionType: newBooking.sessionType,
+        Status: newBooking.status,
+        Price: newBooking.price,
+        Amount: newBooking.amount,
+        PaymentMethod: newBooking.paymentMethod,
+        PaymentStatus: newBooking.paymentStatus,
+        Notes: newBooking.notes,
+        RoomNumber: newBooking.roomNumber,
+        CreatedAt: newBooking.createdAt,
+      })
+    );
+    invalidateSheetCache('SaunaBookings');
 
     return NextResponse.json({ success: true, booking: newBooking });
   } catch (e: any) {
@@ -187,7 +200,7 @@ export async function POST(req: Request) {
 }
 
 export async function PUT(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ['admin', 'manager', 'receptionist', 'accountant', 'cashier']);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -200,13 +213,13 @@ export async function PUT(req: Request) {
     memorySaunaBookings = memorySaunaBookings.map(b => b.id === body.id ? { ...b, ...body } : b);
 
     const sheet = await getSaunaSheet();
-    const rows = await sheet.getRows();
+    const rows = await getSheetRows(sheet);
     const row = rows.find((r: any) => r.get('BookingID') === body.id);
     if (!row) {
       return NextResponse.json({ success: false, error: 'Sauna booking not found' }, { status: 404 });
     }
     if (body.guestName !== undefined) row.set('GuestName', body.guestName);
-    if (body.phone !== undefined) row.set('Phone', body.phone);
+    if (body.phone !== undefined) row.set('Phone', sanitizeSheetText(body.phone));
     if (body.date !== undefined) row.set('Date', body.date);
     if (body.timeSlot !== undefined) row.set('TimeSlot', body.timeSlot);
     if (body.guests !== undefined) row.set('Guests', body.guests);
@@ -218,7 +231,8 @@ export async function PUT(req: Request) {
     if (body.paymentStatus !== undefined) row.set('PaymentStatus', body.paymentStatus);
     if (body.notes !== undefined) row.set('Notes', body.notes);
     if (body.roomNumber !== undefined) row.set('RoomNumber', body.roomNumber);
-    await row.save();
+    await withSheetRetry(() => row.save());
+    invalidateSheetCache('SaunaBookings');
 
     return NextResponse.json({ success: true });
   } catch (e: any) {
@@ -227,7 +241,7 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ['admin', 'manager', 'receptionist']);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -240,10 +254,11 @@ export async function DELETE(req: Request) {
     memorySaunaBookings = memorySaunaBookings.filter(b => b.id !== id);
 
     const sheet = await getSaunaSheet();
-    const rows = await sheet.getRows();
+    const rows = await getSheetRows(sheet);
     const row = rows.find((r: any) => r.get('BookingID') === id);
     if (row) {
-      await row.delete();
+      await withSheetRetry(() => row.delete());
+      invalidateSheetCache('SaunaBookings');
     }
 
     return NextResponse.json({ success: true });

@@ -1,9 +1,9 @@
 "use client";
 
-import { useHotel, BookingStatus, SaunaBooking, DEFAULT_SAUNA_PRICE, Booking } from "@/context/HotelContext";
+import { useHotel, BookingStatus, SaunaBooking, DEFAULT_SAUNA_PRICE, Booking, ConferenceBooking } from "@/context/HotelContext";
 import { getCategoryPriceStatus } from "@/lib/roomCategories";
 import { motion, AnimatePresence } from "framer-motion";
-import { Search, ChevronDown, Filter, BedDouble, Calendar as CalendarIcon, ShoppingBag, Plus, X, CheckCircle, Flame, Edit2, Sparkles } from "lucide-react";
+import { Search, BedDouble, Calendar as CalendarIcon, Plus, X, CheckCircle, Flame, Edit2 } from "lucide-react";
 import { useState } from "react";
 
 export default function BookingsManagementPage() {
@@ -12,6 +12,7 @@ export default function BookingsManagementPage() {
     conferenceBookings, 
     saunaBookings, 
     updateBooking, 
+    addConferenceBooking,
     updateConferenceBooking, 
     updateSaunaBooking, 
     addBooking, 
@@ -23,6 +24,26 @@ export default function BookingsManagementPage() {
   const [activeTab, setActiveTab] = useState<"rooms" | "events" | "sauna">("rooms");
   const [addModal, setAddModal] = useState(false);
   const [saunaModal, setSaunaModal] = useState(false);
+  const [eventModal, setEventModal] = useState(false);
+  const [eventFixModal, setEventFixModal] = useState<ConferenceBooking | null>(null);
+  const [eventFixForm, setEventFixForm] = useState({
+    amount: "0",
+    paymentMethod: "Cash",
+    paymentStatus: "Not Yet Paid" as "Full Paid" | "Partially Paid" | "Not Yet Paid",
+    status: "Confirmed" as "Pending" | "Confirmed" | "Declined",
+  });
+  const [eventForm, setEventForm] = useState({
+    contactName: "",
+    phone: "",
+    eventType: "Corporate Conference / Meeting",
+    guests: 50,
+    date: new Date().toISOString().split("T")[0],
+    amount: 0,
+    paymentMethod: "Cash",
+    paymentStatus: "Not Yet Paid" as "Full Paid" | "Partially Paid" | "Not Yet Paid",
+    requirements: "",
+    status: "Confirmed" as "Pending" | "Confirmed" | "Declined",
+  });
   const [saunaFixModal, setSaunaFixModal] = useState<SaunaBooking | null>(null);
   const [saunaFixForm, setSaunaFixForm] = useState({ price: "10000", amount: "10000", paymentMethod: "Cash", paymentStatus: "Not Yet Paid" as any });
   const [roomFixModal, setRoomFixModal] = useState<Booking | null>(null);
@@ -156,6 +177,14 @@ export default function BookingsManagementPage() {
               <Plus size={18} /> New Room Booking
             </button>
           )}
+          {activeTab === "events" && (
+            <button
+              onClick={() => setEventModal(true)}
+              className="flex items-center gap-2 px-6 py-3 bg-black hover:bg-gray-900 text-white rounded-xl font-bold transition-all shadow-md hover:shadow-[0_10px_20px_rgba(251,191,36,0.2)] hover:-translate-y-0.5 cursor-pointer"
+            >
+              <Plus size={18} /> New Event Booking
+            </button>
+          )}
           {activeTab === "sauna" && (
             <button
               onClick={() => setSaunaModal(true)}
@@ -229,12 +258,13 @@ export default function BookingsManagementPage() {
               )}
               {activeTab === "events" && (
                 <tr>
-                  <th className="px-8 py-5 font-bold uppercase tracking-widest text-xs">Ref ID</th>
-                  <th className="px-8 py-5 font-bold uppercase tracking-widest text-xs">Contact</th>
-                  <th className="px-8 py-5 font-bold uppercase tracking-widest text-xs">Event Type</th>
-                  <th className="px-8 py-5 font-bold uppercase tracking-widest text-xs">Date</th>
-                  <th className="px-8 py-5 font-bold uppercase tracking-widest text-xs">Guests</th>
-                  <th className="px-8 py-5 font-bold uppercase tracking-widest text-xs text-right">Status</th>
+                  <th className="px-6 py-5 font-bold uppercase tracking-widest text-xs">Ref ID</th>
+                  <th className="px-6 py-5 font-bold uppercase tracking-widest text-xs">Contact</th>
+                  <th className="px-6 py-5 font-bold uppercase tracking-widest text-xs">Event Type</th>
+                  <th className="px-6 py-5 font-bold uppercase tracking-widest text-xs">Date</th>
+                  <th className="px-6 py-5 font-bold uppercase tracking-widest text-xs">Guests</th>
+                  <th className="px-6 py-5 font-bold uppercase tracking-widest text-xs">Amount (RWF)</th>
+                  <th className="px-6 py-5 font-bold uppercase tracking-widest text-xs text-right">Status &amp; Action</th>
                 </tr>
               )}
               {activeTab === "sauna" && (
@@ -252,8 +282,7 @@ export default function BookingsManagementPage() {
 
             </thead>
             <tbody className="divide-y divide-gray-100">
-              <AnimatePresence mode="popLayout">
-                {activeTab === "rooms" && filteredBookings.map((booking, idx) => {
+              {activeTab === "rooms" && filteredBookings.map((booking, idx) => {
                   const catPrice = getCategoryPriceStatus(booking.roomType, roomsData).price;
                   const bPrice = booking.price && booking.price > 0 ? booking.price : (catPrice ?? 0);
                   const needsPrice = bPrice <= 0 || !booking.amount || booking.amount <= 0;
@@ -261,11 +290,8 @@ export default function BookingsManagementPage() {
                   const bDiscount = booking.discount || 0;
                   const adv = booking.advancePaid !== undefined ? booking.advancePaid : (booking.paymentStatus === "Full Paid" ? booking.amount : 0);
                   return (
-                    <motion.tr
+                    <tr
                       key={`${booking.id}-${idx}`}
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
                       className="hover:bg-gold/5 transition-colors group"
                     >
                       <td className="px-6 py-5 font-black text-black">{booking.id}</td>
@@ -348,24 +374,21 @@ export default function BookingsManagementPage() {
                           </select>
                         </div>
                       </td>
-                    </motion.tr>
+                    </tr>
                   );
                 })}
 
                 {activeTab === "events" && filteredEvents.map((booking, idx) => (
-                  <motion.tr
+                  <tr
                     key={`${booking.id}-${idx}`}
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
                     className="hover:bg-gold/5 transition-colors group"
                   >
-                    <td className="px-8 py-5 font-black text-black">{booking.id}</td>
-                    <td className="px-8 py-5">
+                    <td className="px-6 py-5 font-black text-black">{booking.id}</td>
+                    <td className="px-6 py-5">
                       <p className="font-bold text-gray-800">{booking.contactName}</p>
                       <p className="text-xs text-gray-400 font-medium">{booking.phone}</p>
                     </td>
-                    <td className="px-8 py-5">
+                    <td className="px-6 py-5">
                       <p className="font-bold text-black text-sm">{booking.eventType}</p>
                       {booking.requirements && (
                         <p className="text-xs text-gray-400 truncate max-w-[200px]" title={booking.requirements}>
@@ -373,35 +396,61 @@ export default function BookingsManagementPage() {
                         </p>
                       )}
                     </td>
-                    <td className="px-8 py-5 font-medium text-gray-500">{booking.date}</td>
-                    <td className="px-8 py-5 font-medium text-gray-600">{booking.guests} guests</td>
-                    <td className="px-8 py-5 text-right">
-                      <select
-                        value={booking.status}
-                        onChange={(e) => {
-                          const newStatus = e.target.value as "Pending" | "Confirmed" | "Declined";
-                          updateConferenceBooking(booking.id, { status: newStatus });
-                        }}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider cursor-pointer outline-none border ${
-                          booking.status === "Confirmed" ? "bg-green-100 text-green-700 border-green-200" :
-                          booking.status === "Pending" ? "bg-orange-100 text-orange-700 border-orange-200" :
-                          "bg-red-100 text-red-700 border-red-200"
-                        }`}
-                      >
-                        <option value="Confirmed">Confirmed</option>
-                        <option value="Pending">Pending</option>
-                        <option value="Declined">Declined</option>
-                      </select>
+                    <td className="px-6 py-5 font-medium text-gray-500 whitespace-nowrap">{booking.date}</td>
+                    <td className="px-6 py-5 font-medium text-gray-600 whitespace-nowrap">{booking.guests} guests</td>
+                    <td className="px-6 py-5 whitespace-nowrap">
+                      {booking.amount && booking.amount > 0 ? (
+                        <div>
+                          <span className="font-black text-green-700 block">RWF {booking.amount.toLocaleString()}</span>
+                          <span className="text-[10px] font-bold text-gray-500">{booking.paymentStatus || "Not Yet Paid"}</span>
+                        </div>
+                      ) : (
+                        <span className="inline-block px-2 py-0.5 bg-amber-100 text-amber-800 rounded text-xs font-black border border-amber-200">
+                          Not Fixed
+                        </span>
+                      )}
                     </td>
-                  </motion.tr>
+                    <td className="px-6 py-5 text-right whitespace-nowrap">
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          onClick={() => {
+                            setEventFixModal(booking);
+                            setEventFixForm({
+                              amount: String(booking.amount || 0),
+                              paymentMethod: booking.paymentMethod || "Cash",
+                              paymentStatus: booking.paymentStatus || "Not Yet Paid",
+                              status: booking.status,
+                            });
+                          }}
+                          className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-black uppercase tracking-wider transition-all shadow-sm inline-flex items-center gap-1 cursor-pointer"
+                          title="Set or update event price"
+                        >
+                          <Edit2 size={13} /> {booking.amount && booking.amount > 0 ? "Edit Price" : "Fix Price"}
+                        </button>
+                        <select
+                          value={booking.status}
+                          onChange={(e) => {
+                            const newStatus = e.target.value as "Pending" | "Confirmed" | "Declined";
+                            updateConferenceBooking(booking.id, { status: newStatus });
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider cursor-pointer outline-none border ${
+                            booking.status === "Confirmed" ? "bg-green-100 text-green-700 border-green-200" :
+                            booking.status === "Pending" ? "bg-orange-100 text-orange-700 border-orange-200" :
+                            "bg-red-100 text-red-700 border-red-200"
+                          }`}
+                        >
+                          <option value="Confirmed">Confirmed</option>
+                          <option value="Pending">Pending</option>
+                          <option value="Declined">Declined</option>
+                        </select>
+                      </div>
+                    </td>
+                  </tr>
                 ))}
 
                 {activeTab === "sauna" && filteredSauna.map((booking, idx) => (
-                  <motion.tr
+                  <tr
                     key={`${booking.id}-${idx}`}
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
                     className="hover:bg-amber-50/20 transition-colors group"
                   >
                     <td className="px-6 py-5 font-black text-black">{booking.id}</td>
@@ -494,19 +543,18 @@ export default function BookingsManagementPage() {
                         </button>
                       </div>
                     </td>
-                  </motion.tr>
+                  </tr>
                 ))}
 
                 {((activeTab === "rooms" && filteredBookings.length === 0) ||
                   (activeTab === "events" && filteredEvents.length === 0) ||
                   (activeTab === "sauna" && filteredSauna.length === 0)) && (
                   <tr>
-                    <td colSpan={activeTab === "rooms" ? 10 : activeTab === "sauna" ? 8 : 6} className="px-6 py-12 text-center text-gray-400 font-medium">
+                    <td colSpan={activeTab === "rooms" ? 10 : activeTab === "sauna" ? 8 : 7} className="px-6 py-12 text-center text-gray-400 font-medium">
                       No {activeTab} bookings found.
                     </td>
                   </tr>
                 )}
-              </AnimatePresence>
             </tbody>
           </table>
         </div>
@@ -952,6 +1000,185 @@ export default function BookingsManagementPage() {
                 </div>
                 <div className="flex gap-3 pt-2">
                   <button type="button" onClick={() => setRoomFixModal(null)} className="flex-1 py-3 rounded-xl font-bold border-2 border-gray-200 text-gray-600 hover:border-gray-400 transition-colors cursor-pointer">Cancel</button>
+                  <button type="submit" className="flex-1 py-3 rounded-xl font-bold bg-amber-500 hover:bg-amber-600 text-white transition-all shadow-md cursor-pointer">Save Price</button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+
+        {/* New Event Booking Modal */}
+        {eventModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+            <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="bg-white rounded-3xl p-8 w-full max-w-lg shadow-2xl relative max-h-[90vh] overflow-y-auto">
+              <button onClick={() => setEventModal(false)} className="absolute top-4 right-4 p-2 text-gray-400 hover:text-black rounded-full hover:bg-gray-100 transition-colors cursor-pointer">
+                <X size={20} />
+              </button>
+              <div className="flex items-center gap-3 mb-6">
+                <div className="p-2.5 bg-black rounded-xl"><CalendarIcon size={20} className="text-gold" /></div>
+                <div>
+                  <h2 className="text-2xl font-black text-black">New Event / Conference</h2>
+                  <p className="text-xs text-gray-500 font-medium">Register walk-in conference, wedding, or banquet</p>
+                </div>
+              </div>
+
+              <form onSubmit={async (e) => {
+                e.preventDefault();
+                await addConferenceBooking({
+                  contactName: eventForm.contactName.trim(),
+                  phone: eventForm.phone.trim(),
+                  eventType: eventForm.eventType,
+                  guests: Math.max(1, Number(eventForm.guests) || 1),
+                  date: eventForm.date,
+                  amount: Math.max(0, Number(eventForm.amount) || 0),
+                  paymentMethod: eventForm.paymentMethod,
+                  paymentStatus: eventForm.paymentStatus,
+                  requirements: eventForm.requirements,
+                  status: eventForm.status,
+                });
+                setEventModal(false);
+                setEventForm({
+                  contactName: "",
+                  phone: "",
+                  eventType: "Corporate Conference / Meeting",
+                  guests: 50,
+                  date: new Date().toISOString().split("T")[0],
+                  amount: 0,
+                  paymentMethod: "Cash",
+                  paymentStatus: "Not Yet Paid",
+                  requirements: "",
+                  status: "Confirmed",
+                });
+              }} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Contact Name *</label>
+                    <input required type="text" value={eventForm.contactName} onChange={e => setEventForm({ ...eventForm, contactName: e.target.value })} className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold" placeholder="Client / Organization" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Phone *</label>
+                    <input required type="tel" value={eventForm.phone} onChange={e => setEventForm({ ...eventForm, phone: e.target.value })} className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold" placeholder="+250..." />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Event Type *</label>
+                    <input required type="text" value={eventForm.eventType} onChange={e => setEventForm({ ...eventForm, eventType: e.target.value })} className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold" placeholder="Wedding, Summit, Workshop..." />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Event Date *</label>
+                    <input required type="date" value={eventForm.date} onChange={e => setEventForm({ ...eventForm, date: e.target.value })} className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Guests Count *</label>
+                    <input required type="number" min="1" value={eventForm.guests} onChange={e => setEventForm({ ...eventForm, guests: parseInt(e.target.value, 10) || 1 })} className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Total Amount (RWF)</label>
+                    <input type="number" min="0" value={eventForm.amount} onChange={e => setEventForm({ ...eventForm, amount: parseFloat(e.target.value) || 0 })} className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 bg-green-50 text-green-700 font-black text-sm focus:outline-none focus:border-gold" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Payment Method</label>
+                    <select value={eventForm.paymentMethod} onChange={e => setEventForm({ ...eventForm, paymentMethod: e.target.value })} className="w-full px-3 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold">
+                      <option value="Cash">Cash</option>
+                      <option value="Mobile Money">Mobile Money</option>
+                      <option value="Bank Transfer">Bank Transfer</option>
+                      <option value="Card">Card</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Payment Status</label>
+                    <select value={eventForm.paymentStatus} onChange={e => setEventForm({ ...eventForm, paymentStatus: e.target.value as any })} className="w-full px-3 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold">
+                      <option value="Not Yet Paid">Not Yet Paid</option>
+                      <option value="Partially Paid">Partially Paid</option>
+                      <option value="Full Paid">Full Paid</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Status</label>
+                    <select value={eventForm.status} onChange={e => setEventForm({ ...eventForm, status: e.target.value as any })} className="w-full px-3 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold">
+                      <option value="Confirmed">Confirmed</option>
+                      <option value="Pending">Pending</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Requirements / Notes</label>
+                  <input type="text" value={eventForm.requirements} onChange={e => setEventForm({ ...eventForm, requirements: e.target.value })} className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold" placeholder="Sound system, buffet, projector..." />
+                </div>
+                <div className="flex gap-3 pt-2">
+                  <button type="button" onClick={() => setEventModal(false)} className="flex-1 py-3 rounded-xl font-bold border-2 border-gray-200 text-gray-600 hover:border-gray-400 transition-colors cursor-pointer">Cancel</button>
+                  <button type="submit" className="flex-1 py-3 rounded-xl font-bold bg-black text-white hover:bg-gray-900 transition-all shadow-md cursor-pointer">Save Event</button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+
+        {/* Fix Event Price Modal */}
+        {eventFixModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+            <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="bg-white rounded-3xl p-8 w-full max-w-md shadow-2xl relative">
+              <button onClick={() => setEventFixModal(null)} className="absolute top-4 right-4 p-2 text-gray-400 hover:text-black rounded-full hover:bg-gray-100 transition-colors cursor-pointer">
+                <X size={20} />
+              </button>
+              <div className="flex items-center gap-3 mb-6">
+                <div className="p-2.5 bg-amber-500 text-white rounded-xl shadow-sm">
+                  <CalendarIcon size={20} />
+                </div>
+                <div>
+                  <h2 className="text-xl font-black text-black">Set Event Price</h2>
+                  <p className="text-xs text-amber-700 font-bold uppercase">{eventFixModal.id} • {eventFixModal.contactName}</p>
+                </div>
+              </div>
+
+              <form onSubmit={async (e) => {
+                e.preventDefault();
+                await updateConferenceBooking(eventFixModal.id, {
+                  amount: Math.max(0, parseFloat(eventFixForm.amount) || 0),
+                  paymentMethod: eventFixForm.paymentMethod,
+                  paymentStatus: eventFixForm.paymentStatus,
+                  status: eventFixForm.status,
+                });
+                setEventFixModal(null);
+              }} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Total Amount (RWF)</label>
+                  <input type="number" required min="0" value={eventFixForm.amount} onChange={e => setEventFixForm({ ...eventFixForm, amount: e.target.value })} className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 bg-green-50 text-green-700 font-black text-sm focus:outline-none focus:border-gold" />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Payment Method</label>
+                    <select value={eventFixForm.paymentMethod} onChange={e => setEventFixForm({ ...eventFixForm, paymentMethod: e.target.value })} className="w-full px-3 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold">
+                      <option value="Cash">Cash</option>
+                      <option value="Mobile Money">Mobile Money</option>
+                      <option value="Bank Transfer">Bank Transfer</option>
+                      <option value="Card">Card</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Payment Status</label>
+                    <select value={eventFixForm.paymentStatus} onChange={e => setEventFixForm({ ...eventFixForm, paymentStatus: e.target.value as any })} className="w-full px-3 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold">
+                      <option value="Not Yet Paid">Not Yet Paid</option>
+                      <option value="Partially Paid">Partially Paid</option>
+                      <option value="Full Paid">Full Paid</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Event Status</label>
+                  <select value={eventFixForm.status} onChange={e => setEventFixForm({ ...eventFixForm, status: e.target.value as any })} className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold">
+                    <option value="Confirmed">Confirmed</option>
+                    <option value="Pending">Pending</option>
+                    <option value="Declined">Declined</option>
+                  </select>
+                </div>
+                <div className="flex gap-3 pt-2">
+                  <button type="button" onClick={() => setEventFixModal(null)} className="flex-1 py-3 rounded-xl font-bold border-2 border-gray-200 text-gray-600 hover:border-gray-400 transition-colors cursor-pointer">Cancel</button>
                   <button type="submit" className="flex-1 py-3 rounded-xl font-bold bg-amber-500 hover:bg-amber-600 text-white transition-all shadow-md cursor-pointer">Save Price</button>
                 </div>
               </form>

@@ -4,10 +4,9 @@ import { useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
-import { LayoutDashboard, Calendar, BedDouble, DollarSign, Users, ClipboardList, LogOut, CreditCard, X, FileText, Receipt, KeyRound, LineChart, PieChart, Smartphone } from "lucide-react";
+import { LayoutDashboard, Calendar, BedDouble, DollarSign, ClipboardList, LogOut, CreditCard, X, FileText, Receipt, KeyRound, LineChart, PieChart } from "lucide-react";
 import { useHotel } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
-import { usePwaInstall } from "@/context/PwaInstallContext";
 
 interface ControlSidebarProps {
   isOpen?: boolean;
@@ -19,7 +18,6 @@ export default function ControlSidebar({ isOpen = false, onClose }: ControlSideb
   const router = useRouter();
   const { currentUser, logout, bookings, conferenceBookings, saunaBookings } = useHotel();
   const { lang, dict } = useLanguage();
-  const { mounted: pwaMounted, isInstalled, triggerInstall } = usePwaInstall();
   const d = dict.dashboard;
   
   const pendingCount =
@@ -38,6 +36,7 @@ export default function ControlSidebar({ isOpen = false, onClose }: ControlSideb
     { name: d.cashier, href: `/${lang}/dashboard/cashier`, icon: CreditCard },
     { name: d.receptionist, href: `/${lang}/dashboard/receptionist`, icon: ClipboardList },
     { name: d.dailyFinance, href: `/${lang}/dashboard/finance`, icon: LineChart },
+    { name: d.accountant || "Accountant", href: `/${lang}/dashboard/accountant`, icon: DollarSign },
     { name: d.invoices, href: `/${lang}/dashboard/invoices`, icon: FileText },
     { name: d.receipts, href: `/${lang}/dashboard/receipts`, icon: Receipt },
     { name: d.reports, href: `/${lang}/dashboard/reports`, icon: PieChart },
@@ -58,6 +57,7 @@ export default function ControlSidebar({ isOpen = false, onClose }: ControlSideb
 
   const accountantLinks = [
     { name: d.dailyFinance, href: `/${lang}/dashboard/finance`, icon: LineChart },
+    { name: d.accountant || "Accountant", href: `/${lang}/dashboard/accountant`, icon: DollarSign },
     { name: d.reports, href: `/${lang}/dashboard/reports`, icon: PieChart },
     { name: d.allBookings, href: `/${lang}/dashboard/bookings`, icon: Calendar },
     { name: d.cashier, href: `/${lang}/dashboard/cashier`, icon: CreditCard },
@@ -87,14 +87,9 @@ export default function ControlSidebar({ isOpen = false, onClose }: ControlSideb
 
   return (
     <aside
-      className={`bg-black border-r border-white/10 overflow-y-auto flex flex-col
-        /* Mobile styles: fixed full-height drawer */
-        fixed top-0 left-0 z-50 w-72 max-w-[85vw] h-screen shadow-2xl transition-transform duration-300 ease-in-out
-        /* Desktop styles: normal sticky column */
-        md:sticky md:top-20 md:h-[calc(100vh-80px)] md:w-64 md:shrink-0 md:z-20 md:translate-x-0
-        ${isOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0 pointer-events-none md:pointer-events-auto"}
-        print:hidden
-      `}
+      className={`bg-black border-r border-white/10 overflow-y-auto flex flex-col fixed top-0 left-0 z-50 w-72 max-w-[85vw] h-screen shadow-2xl transition-transform duration-300 ease-in-out md:sticky md:top-0 md:h-screen md:w-64 md:shrink-0 md:z-20 md:translate-x-0 ${
+        isOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0 pointer-events-none md:pointer-events-auto"
+      } print:hidden`}
     >
       {/* Brand Header */}
       <div className="p-6 border-b border-white/10 flex items-center justify-between">
@@ -180,21 +175,8 @@ export default function ControlSidebar({ isOpen = false, onClose }: ControlSideb
         </div>
       </div>
 
-      {/* Install App + Change Password + Logout Footer */}
+      {/* Change Password + Logout Footer */}
       <div className="p-5 border-t border-white/10 bg-black space-y-2.5">
-        {pwaMounted && !isInstalled && (
-          <button
-            type="button"
-            onClick={() => {
-              onClose?.();
-              void triggerInstall();
-            }}
-            className="w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-sm text-gold bg-gold/10 border border-gold/30 hover:bg-gold/20 hover:border-gold/50 transition-all shadow-sm cursor-pointer"
-          >
-            <Smartphone size={18} className="text-gold" />
-            <span>{lang === "rw" ? "Shyiraho App y'Abakozi" : "Install Staff App"}</span>
-          </button>
-        )}
         {currentUser && (
           <Link
             href={changePasswordHref}

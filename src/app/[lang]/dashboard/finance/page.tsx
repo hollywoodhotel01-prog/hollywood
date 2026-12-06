@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import { 
   TrendingUp, 
   TrendingDown, 
@@ -11,26 +11,19 @@ import {
   Trash2, 
   Calendar as CalendarIcon, 
   Wallet, 
-  CreditCard, 
   ArrowRightLeft, 
-  CheckCircle2, 
-  Clock, 
-  X, 
-  ChevronRight,
-  ShieldCheck,
-  UserCheck
+  X 
 } from "lucide-react";
 import { useHotel } from "@/context/HotelContext";
 import { useFinance } from "@/context/FinanceContext";
 import { useLanguage } from "@/context/LanguageContext";
+import { getSaunaCollectedAmount, getSaunaEarnedAmount } from "@/lib/financeCalculations";
 import { CustomerAdvance } from "@/types/finance";
 
 export default function DailyFinanceDashboard() {
   const { 
     bookings, 
     saunaBookings,
-    conferenceBookings, 
-    dailySalesReport, 
     dailySalesHistory,
     expenses, 
     addExpense, 
@@ -95,10 +88,20 @@ export default function DailyFinanceDashboard() {
     return d >= s && d < e;
   };
 
+  // Bookings already settled via an official invoice receipt (prevent double-counting)
+  const invoicedBookingIds = new Set(
+    receipts.map((r) => r.order_id).filter((id): id is string => Boolean(id))
+  );
+
   // 1. CASH INFLOW TODAY (Actual physical money / MoMo / Bank collected on selectedDate)
-  // Advances collected from Room Bookings on this date
+  // Advances collected from Room Bookings on this date (excluding bookings paid via Invoice/Receipt)
   const roomAdvancesCollectedToday = bookings
-    .filter(b => b.status !== "Cancelled" && isDateMatch(b.advanceDate || b.checkIn))
+    .filter(
+      (b) =>
+        b.status !== "Cancelled" &&
+        !invoicedBookingIds.has(b.id) &&
+        isDateMatch(b.advanceDate || b.checkIn)
+    )
     .reduce((s, b) => {
       const adv = b.advancePaid !== undefined ? b.advancePaid : (b.paymentStatus === "Full Paid" ? b.amount : 0);
       return s + adv;
@@ -109,10 +112,15 @@ export default function DailyFinanceDashboard() {
     .filter(a => isDateMatch(a.depositDate))
     .reduce((s, a) => s + (a.totalAmount || 0), 0);
 
-  // Sauna bookings paid today
+  // Sauna cash actually collected today (Confirmed or Completed, Paid/Partially Paid)
+  const saunaCashCollectedToday = saunaBookings
+    .filter(s => isDateMatch(s.date))
+    .reduce((s, b) => s + getSaunaCollectedAmount(b), 0);
+
+  // Sauna earned value today (Confirmed or Completed)
   const saunaRevenue = saunaBookings
-    .filter(s => s.status === "Confirmed" && isDateMatch(s.date))
-    .reduce((s, b) => s + (b.amount || 0), 0);
+    .filter(s => isDateMatch(s.date))
+    .reduce((s, b) => s + getSaunaEarnedAmount(b), 0);
   
   // Real POS Data from daily sales history
   const diningRevenue = dailySalesHistory?.filter(h => isDateMatch(h.date)).reduce((s, h) => s + h.totalSales, 0) || 0;
@@ -125,7 +133,7 @@ export default function DailyFinanceDashboard() {
   const totalOtherRevenue = filteredOtherRevenues.reduce((s, r) => s + r.amount, 0);
 
   // Total Cash Inflow Today
-  const totalCashInflowToday = roomAdvancesCollectedToday + directAdvancesCollectedToday + diningRevenue + saunaRevenue + invoiceRevenue + totalOtherRevenue;
+  const totalCashInflowToday = roomAdvancesCollectedToday + directAdvancesCollectedToday + diningRevenue + saunaCashCollectedToday + invoiceRevenue + totalOtherRevenue;
 
   // 2. DAILY EARNED OPERATIONAL REVENUE (Consumption on selectedDate)
   // Daily room consumption for guests currently staying for the night of selectedDate
@@ -136,7 +144,12 @@ export default function DailyFinanceDashboard() {
       return s + ((b.amount || 0) / days);
     }, 0);
 
-  const totalEarnedOperationalRevenue = Math.round(dailyRoomConsumption + diningRevenue + saunaRevenue + invoiceRevenue + totalOtherRevenue);
+  // Exclude invoiceRevenue already tied to room bookings to avoid double-counting room stays
+  const nonBookingInvoiceRevenue = receipts
+    .filter(r => isDateMatch(r.payment_date) && (!r.order_id || !bookings.some(b => b.id === r.order_id)))
+    .reduce((s, r) => s + r.amount_received, 0);
+
+  const totalEarnedOperationalRevenue = Math.round(dailyRoomConsumption + diningRevenue + saunaRevenue + nonBookingInvoiceRevenue + totalOtherRevenue);
 
   // 3. EXPENDITURES
   const filteredExpenses = expenses.filter(e => isDateMatch(e.date));
@@ -422,8 +435,8 @@ export default function DailyFinanceDashboard() {
                   <p className="text-gray-400 text-sm italic">{d.noExpenditures || "No expenditures recorded for this date."}</p>
                 ) : (
                   <div className="space-y-3 max-h-[300px] overflow-y-auto pr-2 custom-scrollbar">
-                    {filteredExpenses.slice().reverse().map(exp => (
-                      <div key={exp.id} className="flex items-center justify-between p-3 rounded-xl hover:bg-gray-50 border border-transparent hover:border-gray-100 transition-colors group">
+                    {filteredExpenses.slice().reverse().map((exp, idx) => (
+                      <div key={`${exp.id || "exp"}-${idx}`} className="flex items-center justify-between p-3 rounded-xl hover:bg-gray-50 border border-transparent hover:border-gray-100 transition-colors group">
                         <div>
                           <p className="font-bold text-sm text-black">{exp.description}</p>
                           <p className="text-xs text-gray-500">{exp.category} • {new Date(exp.date).toLocaleDateString()}</p>
@@ -479,8 +492,8 @@ export default function DailyFinanceDashboard() {
                   <p className="text-gray-400 text-sm italic">{d.noRevenues || "No other revenues recorded."}</p>
                 ) : (
                   <div className="space-y-3 max-h-[300px] overflow-y-auto pr-2 custom-scrollbar">
-                    {filteredOtherRevenues.slice().reverse().map(rev => (
-                      <div key={rev.id} className="flex items-center justify-between p-3 rounded-xl hover:bg-gray-50 border border-transparent hover:border-gray-100 transition-colors group">
+                    {filteredOtherRevenues.slice().reverse().map((rev, idx) => (
+                      <div key={`${rev.id || "rev"}-${idx}`} className="flex items-center justify-between p-3 rounded-xl hover:bg-gray-50 border border-transparent hover:border-gray-100 transition-colors group">
                         <div>
                           <p className="font-bold text-sm text-black">{rev.description}</p>
                           <p className="text-xs text-gray-500">{rev.source} • {new Date(rev.date).toLocaleDateString()}</p>
@@ -553,10 +566,10 @@ export default function DailyFinanceDashboard() {
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {/* Direct customer advances */}
-                  {customerAdvances.map((adv) => {
+                  {customerAdvances.map((adv, idx) => {
                     const remaining = adv.balanceRemaining !== undefined ? adv.balanceRemaining : Math.max(0, adv.totalAmount - adv.consumedAmount);
                     return (
-                      <tr key={adv.id} className="hover:bg-amber-50/20 transition-colors">
+                      <tr key={`${adv.id || "adv"}-${idx}`} className="hover:bg-amber-50/20 transition-colors">
                         <td className="px-6 py-4 font-bold text-gray-900">
                           {adv.guestName}
                           {adv.phone && <span className="block text-xs font-normal text-gray-400">{adv.phone}</span>}

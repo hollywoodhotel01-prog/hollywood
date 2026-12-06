@@ -45,27 +45,30 @@ export default function ReceiptModal({
     invoices.find((inv) => inv.invoice_number === selectedInvoiceNumber);
 
   useEffect(() => {
-    if (targetInvoice) {
-      setSelectedInvoiceNumber(targetInvoice.invoice_number);
-      setAmountReceived(String(targetInvoice.summary.balance_due));
-    } else if (invoices.length > 0) {
-      const firstUnpaid = invoices.find(
-        (i) => i.status !== "PAID" && i.status !== "CANCELLED"
-      );
-      if (firstUnpaid) {
-        setSelectedInvoiceNumber(firstUnpaid.invoice_number);
-        setAmountReceived(String(firstUnpaid.summary.balance_due));
-      } else {
-        setSelectedInvoiceNumber(invoices[0].invoice_number);
-        setAmountReceived(String(invoices[0].summary.balance_due));
+    if (!isOpen) return;
+    queueMicrotask(() => {
+      if (targetInvoice) {
+        setSelectedInvoiceNumber(targetInvoice.invoice_number);
+        setAmountReceived(String(targetInvoice.summary.balance_due));
+      } else if (invoices.length > 0) {
+        const firstUnpaid = invoices.find(
+          (i) => i.status !== "PAID" && i.status !== "CANCELLED"
+        );
+        if (firstUnpaid) {
+          setSelectedInvoiceNumber(firstUnpaid.invoice_number);
+          setAmountReceived(String(firstUnpaid.summary.balance_due));
+        } else {
+          setSelectedInvoiceNumber(invoices[0].invoice_number);
+          setAmountReceived(String(invoices[0].summary.balance_due));
+        }
       }
-    }
 
-    const now = new Date();
-    const formattedDate = now.toISOString().replace("T", " ").substring(0, 19);
-    setPaymentDate(formattedDate);
-    setTransactionRef(generateTxnReference("MOBILE_MONEY"));
-    setErrorMsg("");
+      const now = new Date();
+      const formattedDate = now.toISOString().replace("T", " ").substring(0, 19);
+      setPaymentDate(formattedDate);
+      setTransactionRef(generateTxnReference("MOBILE_MONEY"));
+      setErrorMsg("");
+    });
   }, [targetInvoice, isOpen, invoices]);
 
   // Update transaction reference suggestion when payment method changes
@@ -234,7 +237,7 @@ export default function ReceiptModal({
             <div className="space-y-2">
               <div className="flex justify-between items-center">
                 <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">
-                  Amount Received ({activeInvoice?.currency || "USD"}) *
+                  Amount Received ({activeInvoice?.currency || "RWF"}) *
                 </label>
                 {activeInvoice && activeInvoice.summary.balance_due > 0 && (
                   <button
@@ -250,6 +253,7 @@ export default function ReceiptModal({
                 type="number"
                 step="0.01"
                 min="0.01"
+                max={activeInvoice && activeInvoice.summary.balance_due > 0 ? activeInvoice.summary.balance_due : undefined}
                 value={amountReceived}
                 onChange={(e) => setAmountReceived(e.target.value)}
                 className="w-full bg-white border-2 border-gray-200 rounded-xl px-4 py-3 text-xl font-black text-black focus:outline-none focus:border-gold"

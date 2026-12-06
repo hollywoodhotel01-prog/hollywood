@@ -1,12 +1,18 @@
 import { NextResponse } from 'next/server';
-import { getSheet } from '@/lib/googleSheets';
+import {
+  getSheet,
+  getSheetRows,
+  invalidateSheetCache,
+  loadSheetHeaderRow,
+  withSheetRetry,
+} from '@/lib/googleSheets';
 import { requireStaff } from '@/lib/apiAuth';
 
 export async function GET() {
   try {
     const sheet = await getSheet('Rooms');
-    await sheet.loadHeaderRow();
-    const rows = await sheet.getRows();
+    await loadSheetHeaderRow(sheet);
+    const rows = await getSheetRows(sheet, { useCache: true });
     const rooms = rows.map((row: any) => ({
       id: row.get('RoomID'),
       type: row.get('Type'),
@@ -21,7 +27,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ["admin", "manager", "receptionist"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -31,17 +37,21 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Missing fields' }, { status: 400 });
     }
     const sheet = await getSheet('Rooms');
-    await sheet.loadHeaderRow();
+    await loadSheetHeaderRow(sheet);
     if (!sheet.headerValues.includes('Price')) {
-      await sheet.setHeaderRow([...sheet.headerValues, 'Price']);
+      await withSheetRetry(() => sheet.setHeaderRow([...sheet.headerValues, 'Price']));
+      invalidateSheetCache('Rooms');
     }
-    await sheet.addRow({
-      RoomID: id,
-      Type: type,
-      Status: status,
-      Housekeeper: housekeeper,
-      Price: price !== undefined ? price : 0,
-    });
+    await withSheetRetry(() =>
+      sheet.addRow({
+        RoomID: id,
+        Type: type,
+        Status: status,
+        Housekeeper: housekeeper,
+        Price: price !== undefined ? price : 0,
+      })
+    );
+    invalidateSheetCache('Rooms');
     return NextResponse.json({ success: true });
   } catch (e: any) {
     return NextResponse.json({ success: false, error: e.message }, { status: 500 });

@@ -1,58 +1,87 @@
 import { NextResponse } from 'next/server';
-import { getSheet } from '@/lib/googleSheets';
+import { getSheet, getSheetRows } from '@/lib/googleSheets';
 import { requireStaff } from '@/lib/apiAuth';
 
 // GET /api/reports/history -> returns all daily report rows for history & monthly summary, plus full details and latest report
 export async function GET(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ["admin", "manager", "cashier", "accountant"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
     const [dailyRows, categoryRows, detailRows] = await Promise.all([
-      getSheet('DailyReports').then((s: any) => s.getRows()).catch(() => []),
-      getSheet('CategorySales').then((s: any) => s.getRows()).catch(() => []),
-      getSheet('SalesDetail').then((s: any) => s.getRows()).catch(() => []),
+      getSheet('DailyReports').then((s: any) => getSheetRows(s, { useCache: true })).catch(() => []),
+      getSheet('CategorySales').then((s: any) => getSheetRows(s, { useCache: true })).catch(() => []),
+      getSheet('SalesDetail').then((s: any) => getSheetRows(s, { useCache: true })).catch(() => []),
     ]);
 
-    // Group categories by date
-    const categoriesByDate: Record<string, any[]> = {};
+    // Group categories by date (deduplicating by Category name, keeping latest row)
+    const categoryMapsByDate: Record<string, Map<string, any>> = {};
     for (const row of categoryRows) {
-      const date = row.get('Date') || '';
+      const date = String(row.get('Date') || '').trim();
       if (!date) continue;
-      if (!categoriesByDate[date]) categoriesByDate[date] = [];
-      categoriesByDate[date].push({
-        category: row.get('Category') || 'General',
+      const category = String(row.get('Category') || 'General').trim();
+      if (!categoryMapsByDate[date]) categoryMapsByDate[date] = new Map();
+      categoryMapsByDate[date].set(category.toLowerCase(), {
+        category,
         percent: row.get('PercentOfAmount') || '',
-        value: parseFloat(row.get('Amount') || '0'),
+        value: parseFloat(row.get('Amount') || '0') || 0,
       });
     }
+    const categoriesByDate: Record<string, any[]> = {};
+    for (const [date, map] of Object.entries(categoryMapsByDate)) {
+      categoriesByDate[date] = Array.from(map.values());
+    }
 
-    // Group items by date
-    const detailsByDate: Record<string, any[]> = {};
+    // Group items by date (deduplicating by ItemName, keeping latest row)
+    const detailMapsByDate: Record<string, Map<string, any>> = {};
     for (const row of detailRows) {
-      const date = row.get('Date') || '';
+      const date = String(row.get('Date') || '').trim();
       if (!date) continue;
-      if (!detailsByDate[date]) detailsByDate[date] = [];
-      detailsByDate[date].push({
-        item: row.get('ItemName') || 'Item',
-        quantity: parseInt(row.get('Quantity') || '0', 10),
-        amount: parseFloat(row.get('Amount') || '0'),
+      const item = String(row.get('ItemName') || 'Item').trim();
+      if (!detailMapsByDate[date]) detailMapsByDate[date] = new Map();
+      detailMapsByDate[date].set(item.toLowerCase(), {
+        item,
+        quantity: parseInt(row.get('Quantity') || '0', 10) || 0,
+        amount: parseFloat(row.get('Amount') || '0') || 0,
       });
     }
+    const detailsByDate: Record<string, any[]> = {};
+    for (const [date, map] of Object.entries(detailMapsByDate)) {
+      detailsByDate[date] = Array.from(map.values());
+    }
 
-    const entries = dailyRows.map((row: any) => {
-      const date = row.get('Date') || '';
-      return {
+    // Deduplicate DailyReports rows by Date (keeping the latest UploadedAt, or later sheet row)
+    const entriesByDate = new Map<string, any>();
+    for (const row of dailyRows) {
+      const date = String(row.get('Date') || '').trim();
+      if (!date) continue;
+      const uploadedAt = String(row.get('UploadedAt') || '').trim();
+      const candidate = {
         date,
         periodFrom: row.get('PeriodFrom') || '',
         periodTo: row.get('PeriodTo') || '',
-        totalSales: parseFloat(row.get('TotalSales') || '0'),
-        totalItemsSold: parseInt(row.get('TotalItemsSold') || '0', 10),
-        uploadedAt: row.get('UploadedAt') || '',
+        totalSales: parseFloat(row.get('TotalSales') || '0') || 0,
+        totalItemsSold: parseInt(row.get('TotalItemsSold') || '0', 10) || 0,
+        uploadedAt,
         groupSalesByAmount: categoriesByDate[date] || [],
         salesDetail: detailsByDate[date] || [],
       };
-    });
+
+      const existing = entriesByDate.get(date);
+      if (!existing) {
+        entriesByDate.set(date, candidate);
+      } else {
+        const existingTs = existing.uploadedAt ? Date.parse(existing.uploadedAt) : NaN;
+        const nextTs = uploadedAt ? Date.parse(uploadedAt) : NaN;
+        if (isNaN(existingTs) || isNaN(nextTs) || nextTs >= existingTs) {
+          entriesByDate.set(date, candidate);
+        }
+      }
+    }
+
+    const entries = Array.from(entriesByDate.values()).sort((a, b) =>
+      a.date.localeCompare(b.date)
+    );
 
     // Build monthly summary: group by YYYY-MM
     const monthlyMap: Record<string, { month: string; totalSales: number; days: number }> = {};

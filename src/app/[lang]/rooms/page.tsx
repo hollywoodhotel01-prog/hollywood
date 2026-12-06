@@ -28,6 +28,7 @@ import { ROOM_CATEGORIES, getCategoryPriceStatus } from "@/lib/roomCategories";
 
 export default function RoomsPage() {
   const { lang, dict } = useLanguage();
+  const isRw = lang === "rw";
   const { roomsData, roomsLoaded } = useHotel();
   const d = dict.rooms;
 
@@ -97,14 +98,16 @@ export default function RoomsPage() {
         <div className="relative z-10 max-w-3xl mx-auto">
           <div className="inline-block px-4 py-1.5 bg-neutral-100 rounded-full mb-4 border border-neutral-200">
             <span className="text-xs font-bold text-neutral-800 uppercase tracking-widest">
-              Hollywood Hotel Accommodation
+              {isRw ? "Amacumbi ya Hollywood Hotel" : "Hollywood Hotel Accommodation"}
             </span>
           </div>
           <h1 className="text-4xl md:text-6xl font-heading font-black text-black mb-4">
             {d.title || "Rooms & Suites"}
           </h1>
           <p className="text-gray-600 text-base sm:text-lg font-normal max-w-2xl mx-auto">
-            Discover our four premier room categories — Standard, Superior, Deluxe, and Executive Suite — all tuned with extraordinary amenities and live reception pricing.
+            {isRw
+              ? "Reba ibyiciro byacu by'ibyumba — Standard, Superior, Deluxe, Executive Suite, na Hollywood Suite — bifite ibikoresho byose n'ibiciro bya Reception."
+              : "Discover our five premier room categories — Standard, Superior, Deluxe, Executive Suite, and Hollywood Suite — all tuned with extraordinary amenities and live reception pricing."}
           </p>
         </div>
       </div>
@@ -118,10 +121,10 @@ export default function RoomsPage() {
           <div className="flex items-center justify-between mb-3 px-1">
             <span className="text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
               <Sparkles size={13} className="text-gold" />
-              Swipe Rooms Horizontally
+              {isRw ? "Kurura Ibyumba Iburyo cg Ibumoso" : "Swipe Rooms Horizontally"}
             </span>
             <span className="text-xs font-black text-black bg-gold/20 px-2.5 py-0.5 rounded-full border border-gold/40">
-              {activeRoomIndex + 1} of {ROOM_CATEGORIES.length}
+              {activeRoomIndex + 1} {isRw ? "muri" : "of"} {ROOM_CATEGORIES.length}
             </span>
           </div>
 
@@ -146,7 +149,7 @@ export default function RoomsPage() {
                   </span>
                   <span>{room.name}</span>
                   <span className={`text-[10px] ml-1 font-semibold ${isActive ? "text-gold/90" : "text-gray-400"}`}>
-                    {livePrice !== null ? `${(livePrice / 1000).toFixed(0)}k` : "Ask"}
+                    {livePrice !== null ? `${(livePrice / 1000).toFixed(0)}k` : (isRw ? "Baza" : "Ask")}
                   </span>
                 </button>
               );
@@ -197,7 +200,7 @@ export default function RoomsPage() {
                   {/* Thumbnail gallery strip without text overlaying small photos */}
                   <div className="p-3 sm:p-4 bg-neutral-900 border-t border-white/10 z-20">
                     <p className="text-[10px] sm:text-[11px] font-bold text-gray-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                      <Sparkles size={12} className="text-amber-400" /> Room &amp; Amenity Photos
+                      <Sparkles size={12} className="text-amber-400" /> {isRw ? "Amafoto y'Icyumba n'Ibyiza Bihari" : "Room & Amenity Photos"}
                     </p>
                     <div className="flex sm:grid sm:grid-cols-6 gap-2 overflow-x-auto sm:overflow-visible pb-1 sm:pb-0 no-scrollbar">
                       {room.gallery.map((item, gIdx) => (
@@ -221,7 +224,7 @@ export default function RoomsPage() {
                     <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-4 border-b border-gray-100">
                       <div className="flex items-center gap-2">
                         <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-neutral-100 text-neutral-700 border border-neutral-200">
-                          Category {index + 1} of 4
+                          {isRw ? `Icyiciro ${index + 1} muri ${ROOM_CATEGORIES.length}` : `Category ${index + 1} of ${ROOM_CATEGORIES.length}`}
                         </span>
                         <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-amber-50 text-amber-900 border border-amber-200/80 flex items-center gap-1">
                           <Sparkles size={11} className="text-amber-600" />
@@ -230,14 +233,18 @@ export default function RoomsPage() {
                       </div>
 
                       <div className="text-right leading-none">
-                        <span className="text-[10px] uppercase font-bold text-gray-400 block tracking-wider mb-0.5">Reception Rate</span>
+                        <span className="text-[10px] uppercase font-bold text-gray-400 block tracking-wider mb-0.5">
+                          {isRw ? "Igiciro cya Reception" : "Reception Rate"}
+                        </span>
                         {livePrice !== null ? (
                           <div className="flex items-baseline gap-1">
                             <span className="text-xl font-heading font-black text-black">RWF {livePrice.toLocaleString()}</span>
                             <span className="text-xs text-gray-500 font-medium">{d.night || "/ night"}</span>
                           </div>
                         ) : (
-                          <span className="text-sm font-black text-amber-700">Price on Request</span>
+                          <span className="text-sm font-black text-amber-700">
+                            {isRw ? "Igiciro ku Kubaza" : "Price on Request"}
+                          </span>
                         )}
                       </div>
                     </div>
@@ -249,7 +256,7 @@ export default function RoomsPage() {
                     {/* Specific Checkout Offer Box */}
                     <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-3 sm:p-4 mb-4 sm:mb-6">
                       <p className="text-[11px] sm:text-xs font-bold text-amber-900 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-                        <Check size={14} className="text-amber-700" /> Guaranteed Inclusions:
+                        <Check size={14} className="text-amber-700" /> {isRw ? "Ibirimo Byose:" : "Guaranteed Inclusions:"}
                       </p>
                       <p className="text-xs sm:text-sm font-semibold text-gray-800 leading-snug">
                         {room.checkoutOffer}
@@ -263,19 +270,27 @@ export default function RoomsPage() {
                     {/* Quick Specs */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 p-3 sm:p-4 bg-gray-50 rounded-2xl border border-gray-100 mb-6 sm:mb-8 text-center">
                       <div>
-                        <span className="block text-[9px] sm:text-[10px] uppercase font-bold text-gray-400">Room Size</span>
+                        <span className="block text-[9px] sm:text-[10px] uppercase font-bold text-gray-400">
+                          {isRw ? "Ubunini" : "Room Size"}
+                        </span>
                         <span className="font-bold text-xs text-black">{room.specs.size}</span>
                       </div>
                       <div>
-                        <span className="block text-[9px] sm:text-[10px] uppercase font-bold text-gray-400">Bed Type</span>
+                        <span className="block text-[9px] sm:text-[10px] uppercase font-bold text-gray-400">
+                          {isRw ? "Uburiri" : "Bed Type"}
+                        </span>
                         <span className="font-bold text-xs text-black">{room.specs.bed}</span>
                       </div>
                       <div>
-                        <span className="block text-[9px] sm:text-[10px] uppercase font-bold text-gray-400">Capacity</span>
+                        <span className="block text-[9px] sm:text-[10px] uppercase font-bold text-gray-400">
+                          {isRw ? "Umubare" : "Capacity"}
+                        </span>
                         <span className="font-bold text-xs text-black">{room.specs.capacity}</span>
                       </div>
                       <div>
-                        <span className="block text-[9px] sm:text-[10px] uppercase font-bold text-gray-400">Views</span>
+                        <span className="block text-[9px] sm:text-[10px] uppercase font-bold text-gray-400">
+                          {isRw ? "Imbonerahamwe" : "Views"}
+                        </span>
                         <span className="font-bold text-xs text-black truncate">{room.specs.view}</span>
                       </div>
                     </div>
@@ -284,7 +299,7 @@ export default function RoomsPage() {
                     <div className="mb-6 sm:mb-8">
                       <h3 className="text-xs font-bold text-gray-400 mb-3 sm:mb-4 uppercase tracking-[0.2em] flex items-center gap-3">
                         <span className="w-8 h-px bg-gray-200"></span>
-                        Key Amenities & Highlights
+                        {isRw ? "Ibikoresho n'Ibyiza Bihari" : "Key Amenities & Highlights"}
                       </h3>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
                         {room.amenities.map((amenity, i) => (
@@ -310,7 +325,7 @@ export default function RoomsPage() {
                             </div>
                             {amenity.photo && (
                               <span className="text-[9px] sm:text-[10px] font-bold text-gold uppercase underline ml-auto">
-                                Photo
+                                {d.photo || "Photo"}
                               </span>
                             )}
                           </div>
@@ -327,8 +342,8 @@ export default function RoomsPage() {
                     >
                       <span className="relative z-10 flex items-center gap-2 font-black text-sm sm:text-base group-hover/btn:text-black transition-colors">
                         {livePrice !== null
-                          ? `Book ${room.name} · RWF ${livePrice.toLocaleString()}`
-                          : `Request ${room.name} · Contact Reception`}
+                          ? `${isRw ? "Fata" : "Book"} ${room.name} · RWF ${livePrice.toLocaleString()}`
+                          : `${isRw ? "Saba" : "Request"} ${room.name} · ${isRw ? "Baza Reception" : "Contact Reception"}`}
                         <ArrowRight size={17} className="group-hover/btn:translate-x-1 transition-transform" />
                       </span>
                       <div className="absolute inset-0 h-full w-full bg-gold scale-x-0 group-hover/btn:scale-x-100 origin-left transition-transform duration-300 ease-out text-black" />
@@ -349,7 +364,7 @@ export default function RoomsPage() {
             className="px-3.5 py-2 rounded-xl bg-white border border-gray-200 text-xs font-bold text-gray-800 disabled:opacity-30 disabled:pointer-events-none shadow-sm flex items-center gap-1 active:scale-95 transition-all"
           >
             <ChevronLeft size={16} />
-            <span>Prev</span>
+            <span>{isRw ? "Inyuma" : "Prev"}</span>
           </button>
 
           {/* Dots */}
@@ -373,7 +388,7 @@ export default function RoomsPage() {
             disabled={activeRoomIndex === ROOM_CATEGORIES.length - 1}
             className="px-3.5 py-2 rounded-xl bg-black text-white text-xs font-bold disabled:opacity-30 disabled:pointer-events-none shadow-sm flex items-center gap-1 hover:bg-gold hover:text-black active:scale-95 transition-all"
           >
-            <span>Next</span>
+            <span>{isRw ? "Imbere" : "Next"}</span>
             <ChevronRight size={16} />
           </button>
         </div>
@@ -409,7 +424,7 @@ export default function RoomsPage() {
                 onClick={() => setActivePhotoModal(null)}
                 className="px-6 py-2.5 bg-black hover:bg-gold hover:text-black text-white font-bold text-sm rounded-xl transition-colors"
               >
-                Close Preview
+                {isRw ? "Funga Ifoto" : "Close Preview"}
               </button>
             </div>
           </div>

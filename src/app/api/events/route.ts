@@ -1,6 +1,14 @@
 import { NextResponse } from 'next/server';
-import { getSheet } from '@/lib/googleSheets';
-import { requireStaff } from '@/lib/apiAuth';
+import {
+  getSheet,
+  getSheetRows,
+  invalidateSheetCache,
+  loadSheetHeaderRow,
+  sanitizeSheetText,
+  unsanitizeSheetText,
+  withSheetRetry,
+} from '@/lib/googleSheets';
+import { getOptionalStaff, requireStaff } from '@/lib/apiAuth';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,28 +29,29 @@ const EVENT_HEADERS = [
 
 async function getEventsSheetWithHeaders() {
   const sheet = await getSheet('Events');
-  await sheet.loadHeaderRow();
+  await loadSheetHeaderRow(sheet);
   const existing = sheet.headerValues || [];
   const missing = EVENT_HEADERS.filter((h) => !existing.includes(h));
   if (missing.length > 0) {
     const merged = [...existing, ...missing];
-    await sheet.setHeaderRow(merged);
+    await withSheetRetry(() => sheet.setHeaderRow(merged));
+    invalidateSheetCache('Events');
   }
   return sheet;
 }
 
 export async function GET(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ['admin', 'manager', 'receptionist', 'accountant']);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
     const sheet = await getEventsSheetWithHeaders();
-    const rows = await sheet.getRows();
+    const rows = await getSheetRows(sheet, { useCache: true });
     const events = rows
       .map((row: any) => ({
         id: row.get('EventID') || '',
         contactName: row.get('ContactName') || '',
-        phone: row.get('Phone') || '',
+        phone: unsanitizeSheetText(row.get('Phone')),
         eventType: row.get('EventType') || '',
         guests: parseInt(row.get('Guests') || '0', 10) || 0,
         date: row.get('Date') || '',
@@ -50,6 +59,7 @@ export async function GET(req: Request) {
         status: (row.get('Status') || 'Pending') as 'Pending' | 'Confirmed' | 'Declined',
         paymentMethod: row.get('PaymentMethod') || 'Cash',
         paymentStatus: row.get('PaymentStatus') || 'Not Yet Paid',
+        amount: parseFloat(row.get('Amount') || '0') || 0,
         createdAt: row.get('CreatedAt') || '',
       }))
       .filter((e: any) => e.id);
@@ -63,7 +73,7 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
     const sheet = await getEventsSheetWithHeaders();
-    const rows = await sheet.getRows();
+    const rows = await getSheetRows(sheet);
 
     const year = new Date().getFullYear();
     const existingIds = new Set(rows.map((r: any) => r.get('EventID')).filter(Boolean));
@@ -81,30 +91,37 @@ export async function POST(req: Request) {
       eventId = `CB-${year}-${String(maxSeq + 1).padStart(3, '0')}`;
     }
 
+    const staff = await getOptionalStaff(req);
     const guests = parseInt(String(body.guests || '0'), 10) || 0;
-    const status = body.status || 'Pending';
+    const status = staff ? (body.status || 'Pending') : 'Pending';
     const paymentMethod = body.paymentMethod || 'Cash';
-    const paymentStatus = body.paymentStatus || 'Not Yet Paid';
+    const paymentStatus = staff ? (body.paymentStatus || 'Not Yet Paid') : 'Not Yet Paid';
+    const amount = staff ? Math.max(0, parseFloat(String(body.amount || '0')) || 0) : 0;
     const createdAt = body.createdAt || new Date().toISOString();
+    const cleanPhone = String(body.phone || '');
 
-    await sheet.addRow({
-      EventID: eventId,
-      ContactName: body.contactName || '',
-      Phone: body.phone || '',
-      EventType: body.eventType || '',
-      Guests: guests,
-      Date: body.date || '',
-      Requirements: body.requirements || '',
-      Status: status,
-      PaymentMethod: paymentMethod,
-      PaymentStatus: paymentStatus,
-      CreatedAt: createdAt,
-    });
+    await withSheetRetry(() =>
+      sheet.addRow({
+        EventID: eventId,
+        ContactName: body.contactName || '',
+        Phone: sanitizeSheetText(cleanPhone),
+        EventType: body.eventType || '',
+        Guests: guests,
+        Date: body.date || '',
+        Requirements: body.requirements || '',
+        Status: status,
+        PaymentMethod: paymentMethod,
+        PaymentStatus: paymentStatus,
+        Amount: amount,
+        CreatedAt: createdAt,
+      })
+    );
+    invalidateSheetCache('Events');
 
     const event = {
       id: eventId,
       contactName: body.contactName || '',
-      phone: body.phone || '',
+      phone: cleanPhone,
       eventType: body.eventType || '',
       guests,
       date: body.date || '',
@@ -112,6 +129,7 @@ export async function POST(req: Request) {
       status,
       paymentMethod,
       paymentStatus,
+      amount,
       createdAt,
     };
 
@@ -122,7 +140,7 @@ export async function POST(req: Request) {
 }
 
 export async function PUT(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ['admin', 'manager', 'receptionist', 'accountant']);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -132,7 +150,7 @@ export async function PUT(req: Request) {
     }
 
     const sheet = await getEventsSheetWithHeaders();
-    const rows = await sheet.getRows();
+    const rows = await getSheetRows(sheet);
     const rowToUpdate = rows.find((r: any) => r.get('EventID') === body.id);
 
     if (!rowToUpdate) {
@@ -140,7 +158,7 @@ export async function PUT(req: Request) {
     }
 
     if (body.contactName !== undefined) rowToUpdate.set('ContactName', body.contactName);
-    if (body.phone !== undefined) rowToUpdate.set('Phone', body.phone);
+    if (body.phone !== undefined) rowToUpdate.set('Phone', sanitizeSheetText(body.phone));
     if (body.eventType !== undefined) rowToUpdate.set('EventType', body.eventType);
     if (body.guests !== undefined) rowToUpdate.set('Guests', body.guests);
     if (body.date !== undefined) rowToUpdate.set('Date', body.date);
@@ -148,8 +166,10 @@ export async function PUT(req: Request) {
     if (body.status !== undefined) rowToUpdate.set('Status', body.status);
     if (body.paymentMethod !== undefined) rowToUpdate.set('PaymentMethod', body.paymentMethod);
     if (body.paymentStatus !== undefined) rowToUpdate.set('PaymentStatus', body.paymentStatus);
+    if (body.amount !== undefined) rowToUpdate.set('Amount', Math.max(0, parseFloat(String(body.amount)) || 0));
 
-    await rowToUpdate.save();
+    await withSheetRetry(() => rowToUpdate.save());
+    invalidateSheetCache('Events');
     return NextResponse.json({ success: true });
   } catch (e: any) {
     return NextResponse.json({ success: false, error: e.message }, { status: 500 });
@@ -157,7 +177,7 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ['admin', 'manager', 'receptionist']);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -168,11 +188,12 @@ export async function DELETE(req: Request) {
     }
 
     const sheet = await getEventsSheetWithHeaders();
-    const rows = await sheet.getRows();
+    const rows = await getSheetRows(sheet);
     const targetRow = rows.find((r: any) => r.get('EventID') === id);
 
     if (targetRow) {
-      await targetRow.delete();
+      await withSheetRetry(() => targetRow.delete());
+      invalidateSheetCache('Events');
     }
 
     return NextResponse.json({ success: true });

@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useFinance } from "@/context/FinanceContext";
-import { Invoice, InvoiceStatus, Receipt as FinanceReceipt } from "@/types/finance";
+import { Invoice, Receipt as FinanceReceipt } from "@/types/finance";
 import { formatCurrency } from "@/lib/financeCalculations";
 import InvoiceModal from "@/components/finance/InvoiceModal";
 import ReceiptModal from "@/components/finance/ReceiptModal";
@@ -18,13 +18,11 @@ import {
   CreditCard,
   Edit2,
   Trash2,
-  Download,
-  Filter,
 } from "lucide-react";
 import { motion } from "framer-motion";
 
 export default function InvoicesPage() {
-  const { invoices, deleteInvoice, cancelInvoice } = useFinance();
+  const { invoices, cancelInvoice } = useFinance();
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
 
@@ -39,6 +37,8 @@ export default function InvoicesPage() {
   const [selectedInvoiceForPrint, setSelectedInvoiceForPrint] = useState<Invoice | null>(null);
   const [selectedReceiptForPrint, setSelectedReceiptForPrint] = useState<FinanceReceipt | null>(null);
   const [printDocType, setPrintDocType] = useState<"invoice" | "receipt">("invoice");
+
+  const primaryCurrency = invoices.find((i) => i.status !== "CANCELLED")?.currency || "RWF";
 
   // Financial KPI Calculations
   const totalInvoiced = invoices
@@ -146,7 +146,7 @@ export default function InvoicesPage() {
             <p className="text-xs text-gray-500 font-bold uppercase tracking-widest mb-1">
               Total Invoiced
             </p>
-            <p className="text-3xl font-black text-black">{formatCurrency(totalInvoiced)}</p>
+            <p className="text-3xl font-black text-black">{formatCurrency(totalInvoiced, primaryCurrency)}</p>
             <p className="text-xs text-gray-400 mt-2 font-medium">
               Across {invoices.length} issued documents
             </p>
@@ -161,7 +161,7 @@ export default function InvoicesPage() {
             <p className="text-xs text-green-700 font-bold uppercase tracking-widest mb-1">
               Total Collected
             </p>
-            <p className="text-3xl font-black text-green-700">{formatCurrency(totalCollected)}</p>
+            <p className="text-3xl font-black text-green-700">{formatCurrency(totalCollected, primaryCurrency)}</p>
             <p className="text-xs text-gray-400 mt-2 font-medium">
               Confirmed via payment receipts
             </p>
@@ -176,7 +176,7 @@ export default function InvoicesPage() {
             <p className="text-xs text-amber-700 font-bold uppercase tracking-widest mb-1">
               Outstanding Balance
             </p>
-            <p className="text-3xl font-black text-amber-700">{formatCurrency(totalOutstanding)}</p>
+            <p className="text-3xl font-black text-amber-700">{formatCurrency(totalOutstanding, primaryCurrency)}</p>
             <p className="text-xs text-gray-400 mt-2 font-medium">Awaiting final settlement</p>
           </motion.div>
 

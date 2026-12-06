@@ -1,9 +1,8 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
+import { useState, Suspense } from "react";
 import { useHotel } from "@/context/HotelContext";
-import { useLanguage } from "@/context/LanguageContext";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import {
   KeyRound,
   ShieldCheck,
@@ -27,21 +26,33 @@ const ROLE_COLORS: Record<string, string> = {
 
 function ChangePasswordContent() {
   const { currentUser, staffUsers, changePassword, adminChangePassword } = useHotel();
-  const { lang } = useLanguage();
-  const router = useRouter();
   const searchParams = useSearchParams();
 
   // Can override if admin or manager
   const canAdminOverride = currentUser?.role === "admin" || currentUser?.role === "manager";
 
   // Tab mode: "self" (change my own password) or "admin" (override a staff member's password)
-  const [activeTab, setActiveTab] = useState<"self" | "admin">("self");
+  const [tabOverride, setTabOverride] = useState<"self" | "admin" | null>(null);
+  const [emailOverride, setEmailOverride] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (canAdminOverride) {
-      setActiveTab("admin");
+  const emailParam = searchParams.get("email") || "";
+  const allowedPresetEmail = (() => {
+    if (!emailParam) return "";
+    const normalized = emailParam.trim().toLowerCase();
+    const target = staffUsers.find((s) => s.email.toLowerCase() === normalized);
+    const isTargetAdmin =
+      target?.role === "admin" || normalized === "admin@hollywoodhotel.rw";
+    if (currentUser?.role === "manager" && isTargetAdmin) {
+      return "";
     }
-  }, [canAdminOverride]);
+    return emailParam;
+  })();
+
+  const activeTab: "self" | "admin" = tabOverride ?? (canAdminOverride ? "admin" : "self");
+  const setActiveTab = (tab: "self" | "admin") => setTabOverride(tab);
+
+  const selectedEmail = emailOverride ?? allowedPresetEmail;
+  const setSelectedEmail = (val: string) => setEmailOverride(val);
 
   // Self change state
   const [currentPassword, setCurrentPassword] = useState("");
@@ -52,7 +63,6 @@ function ChangePasswordContent() {
   const [showSelfConfirm, setShowSelfConfirm] = useState(false);
 
   // Admin override state
-  const [selectedEmail, setSelectedEmail] = useState("");
   const [adminNewPassword, setAdminNewPassword] = useState("");
   const [adminConfirmPassword, setAdminConfirmPassword] = useState("");
   const [showAdminPassword, setShowAdminPassword] = useState(false);
@@ -63,22 +73,11 @@ function ChangePasswordContent() {
   const [status, setStatus] = useState<"idle" | "success" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
 
-  // Preset email from search params if provided
-  useEffect(() => {
-    const emailParam = searchParams.get("email");
-    if (emailParam) {
-      setSelectedEmail(emailParam);
-      if (canAdminOverride) {
-        setActiveTab("admin");
-      }
-    }
-  }, [searchParams, canAdminOverride]);
-
   if (!currentUser) {
     return null;
   }
 
-  // Combined staff list
+  // Combined staff list (exclude admins when logged in as manager)
   const staffList = (staffUsers && staffUsers.length > 0
     ? staffUsers
     : [
@@ -88,11 +87,13 @@ function ChangePasswordContent() {
         { email: "reception@hollywoodhotel.rw", role: "receptionist", displayName: "Receptionist" },
         { email: "accounts@hollywoodhotel.rw", role: "accountant", displayName: "Accountant" },
       ]
-  ).map((s) => ({
-    email: s.email,
-    role: s.role,
-    name: s.displayName || s.email.split("@")[0],
-  }));
+  )
+    .filter((s) => !(currentUser.role === "manager" && s.role === "admin"))
+    .map((s) => ({
+      email: s.email,
+      role: s.role,
+      name: s.displayName || s.email.split("@")[0],
+    }));
 
   const selectedStaff = staffList.find((s) => s.email.toLowerCase() === selectedEmail.toLowerCase());
 

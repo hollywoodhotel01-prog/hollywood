@@ -16,7 +16,6 @@ import { PwaInstallProvider } from "@/context/PwaInstallContext";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
-import OfflineSyncBanner from "@/components/OfflineSyncBanner";
 import PwaInstallPrompt from "@/components/PwaInstallPrompt";
 import { getDictionary, Locale } from "@/dictionaries";
 
@@ -499,8 +498,14 @@ export default async function RootLayout({
             __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c"),
           }}
         />
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "window.__deferredPwaPrompt=window.__deferredPwaPrompt||null;window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__deferredPwaPrompt=e;window.dispatchEvent(new Event('pwa-prompt-ready'));});window.addEventListener('appinstalled',function(){window.__deferredPwaPrompt=null;window.__pwaInstalled=true;});",
+          }}
+        />
         <LanguageProvider lang={lang as Locale} dict={dict}>
-          <PwaInstallProvider>
+          <PwaInstallProvider lang={lang}>
             <BookingProvider>
               <FinanceProvider>
                 <ServiceWorkerRegister />
@@ -508,7 +513,6 @@ export default async function RootLayout({
                 <main className="flex-1">{children}</main>
                 <Footer lang={lang} dict={dict.navigation} />
                 <PwaInstallPrompt lang={lang} />
-                <OfflineSyncBanner />
               </FinanceProvider>
             </BookingProvider>
           </PwaInstallProvider>

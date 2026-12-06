@@ -95,6 +95,7 @@ export interface Receipt {
   invoice_reference_id: string; // Associated invoice number, e.g. INV-2026-0001
   order_id?: string; // Associated order/booking ID
   payment_date: string; // YYYY-MM-DD HH:mm:ss
+  currency?: CurrencyCode;
   payment_method: PaymentMethod;
   transaction_reference: string; // e.g. TXN-8941203 or MOMO-558291
   amount_received: number;

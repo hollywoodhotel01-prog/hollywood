@@ -1,27 +1,71 @@
 import { NextResponse } from 'next/server';
 import { parseXpsReport } from '@/lib/parseXpsReport';
-import { getSheet } from '@/lib/googleSheets';
+import { getSheet, getSheetRows, invalidateSheetCache, withSheetRetry } from '@/lib/googleSheets';
 import { requireStaff } from '@/lib/apiAuth';
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB
 
+function getKigaliToday() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Kigali',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function resolveReportDate(periodFrom) {
+  if (!periodFrom) return getKigaliToday();
+  const raw = String(periodFrom).trim();
+  if (!raw) return getKigaliToday();
+
+  const isoMatch = raw.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (isoMatch) {
+    const [, y, m, d] = isoMatch;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+
+  const dmyMatch = raw.match(/(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+  if (dmyMatch) {
+    const [, d, m, y] = dmyMatch;
+    const monthNum = parseInt(m, 10);
+    const dayNum = parseInt(d, 10);
+    if (monthNum >= 1 && monthNum <= 12 && dayNum >= 1 && dayNum <= 31) {
+      return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+    }
+  }
+
+  const parsed = new Date(raw);
+  if (!Number.isNaN(parsed.getTime())) {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Kigali',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(parsed);
+  }
+
+  return getKigaliToday();
+}
+
 // Helper to delete existing rows for a given date to avoid duplication
 async function clearExistingDataForDate(sheetName, dateStr) {
   const sheet = await getSheet(sheetName);
-  const rows = await sheet.getRows();
+  const rows = await getSheetRows(sheet);
 
   // Delete from bottom up to avoid index shifting issues
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
     if (row.get('Date') === dateStr) {
-      await row.delete();
+      await withSheetRetry(() => row.delete());
     }
   }
+  invalidateSheetCache(sheetName);
 }
 
 // POST /api/reports/upload -> counter staff uploads the SimbaPOS .xps export
 export async function POST(request) {
-  const auth = await requireStaff(request);
+  const auth = await requireStaff(request, ['admin', 'manager', 'cashier', 'accountant']);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -44,53 +88,62 @@ export async function POST(request) {
     const buffer = Buffer.from(await file.arrayBuffer());
     const report = parseXpsReport(buffer);
 
-    const today = new Date().toISOString().split('T')[0];
+    const reportDate = resolveReportDate(report.periodFrom);
 
     // Save to Google Sheets — track success/failure to report back to the UI
     let sheetsSaved = false;
     let sheetsError = null;
 
     try {
-      // 0. Clear previous uploads for today to allow overwriting
-      await clearExistingDataForDate('DailyReports', today);
-      await clearExistingDataForDate('SalesDetail', today);
-      await clearExistingDataForDate('CategorySales', today);
+      // 0. Clear previous uploads for this report date to allow overwriting without duplicates
+      await clearExistingDataForDate('DailyReports', reportDate);
+      await clearExistingDataForDate('SalesDetail', reportDate);
+      await clearExistingDataForDate('CategorySales', reportDate);
 
       // 1. Daily summary row
       const dailySheet = await getSheet('DailyReports');
-      await dailySheet.addRow({
-        Date: today,
-        PeriodFrom: report.periodFrom,
-        PeriodTo: report.periodTo,
-        TotalSales: report.grandTotalAmount,
-        TotalItemsSold: report.grandTotalQuantity,
-        UploadedAt: new Date().toISOString(),
-      });
+      await withSheetRetry(() =>
+        dailySheet.addRow({
+          Date: reportDate,
+          PeriodFrom: report.periodFrom,
+          PeriodTo: report.periodTo,
+          TotalSales: report.grandTotalAmount,
+          TotalItemsSold: report.grandTotalQuantity,
+          UploadedAt: new Date().toISOString(),
+        })
+      );
+      invalidateSheetCache('DailyReports');
 
       // 2. Item-level detail rows
       if (report.salesDetail.length > 0) {
         const detailSheet = await getSheet('SalesDetail');
-        await detailSheet.addRows(
-          report.salesDetail.map((row) => ({
-            Date: today,
-            ItemName: row.item,
-            Quantity: row.quantity,
-            Amount: row.amount,
-          }))
+        await withSheetRetry(() =>
+          detailSheet.addRows(
+            report.salesDetail.map((row) => ({
+              Date: reportDate,
+              ItemName: row.item,
+              Quantity: row.quantity,
+              Amount: row.amount,
+            }))
+          )
         );
+        invalidateSheetCache('SalesDetail');
       }
 
       // 3. Category breakdown rows
       if (report.groupSalesByAmount.length > 0) {
         const categorySheet = await getSheet('CategorySales');
-        await categorySheet.addRows(
-          report.groupSalesByAmount.map((row) => ({
-            Date: today,
-            Category: row.category,
-            PercentOfAmount: row.percent,
-            Amount: row.value,
-          }))
+        await withSheetRetry(() =>
+          categorySheet.addRows(
+            report.groupSalesByAmount.map((row) => ({
+              Date: reportDate,
+              Category: row.category,
+              PercentOfAmount: row.percent,
+              Amount: row.value,
+            }))
+          )
         );
+        invalidateSheetCache('CategorySales');
       }
 
       sheetsSaved = true;

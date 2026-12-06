@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
-import { getSheet } from '@/lib/googleSheets';
+import { getSheet, getSheetRows } from '@/lib/googleSheets';
 import { requireStaff } from '@/lib/apiAuth';
+import { getSaunaCollectedAmount, isActiveSaunaSession } from '@/lib/financeCalculations';
 
 function csvCell(value: unknown): string {
   const str = String(value ?? '');
@@ -13,7 +14,7 @@ function csvRow(cells: unknown[]): string {
 }
 
 export async function GET(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ["admin", "manager", "accountant"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -25,16 +26,16 @@ export async function GET(req: Request) {
     ]);
 
     const [bookingsRows, eventsRows, expensesRows, otherRevenuesRows] = await Promise.all([
-      bookingsSheet.getRows(),
-      eventsSheet.getRows(),
-      expensesSheet.getRows(),
-      otherRevenuesSheet.getRows()
+      getSheetRows(bookingsSheet, { useCache: true }),
+      getSheetRows(eventsSheet, { useCache: true }),
+      getSheetRows(expensesSheet, { useCache: true }),
+      getSheetRows(otherRevenuesSheet, { useCache: true })
     ]);
 
     let saunaRows: any[] = [];
     try {
       const saunaSheet = await getSheet('SaunaBookings');
-      saunaRows = await saunaSheet.getRows();
+      saunaRows = await getSheetRows(saunaSheet, { useCache: true });
     } catch {
       // Sauna sheet might not exist yet if empty
     }
@@ -42,7 +43,7 @@ export async function GET(req: Request) {
     let advanceRows: any[] = [];
     try {
       const advSheet = await getSheet('CustomerAdvances');
-      advanceRows = await advSheet.getRows();
+      advanceRows = await getSheetRows(advSheet, { useCache: true });
     } catch {
       // CustomerAdvances sheet might not exist yet
     }
@@ -71,14 +72,23 @@ export async function GET(req: Request) {
       csv += csvRow([date, 'Advance Deposit', 'Customer Advance', `${guestName} - ${notes}`, amount]);
     });
 
-    // Sauna Sessions (Revenues)
+    // Sauna Sessions (Revenues - Confirmed & Completed, paid/partially paid)
     saunaRows.forEach((row: any) => {
-      if (row.get('Status') === 'Confirmed') {
+      const status = row.get('Status') || '';
+      if (isActiveSaunaSession(status)) {
         const date = row.get('Date') || '';
         const sessionType = row.get('SessionType') || 'Sauna';
         const guestName = row.get('GuestName') || '';
-        const amount = row.get('Amount') || row.get('Price') || '0';
-        csv += csvRow([date, 'Revenue', 'Sauna & Spa', `${sessionType} - ${guestName}`, amount]);
+        const paymentStatus = row.get('PaymentStatus') || 'Not Yet Paid';
+        const rawAmount = parseFloat(row.get('Amount') || row.get('Price') || '0') || 0;
+        const collected = getSaunaCollectedAmount({
+          status,
+          paymentStatus,
+          amount: rawAmount,
+        });
+        if (collected > 0) {
+          csv += csvRow([date, 'Revenue', 'Sauna & Spa', `${sessionType} - ${guestName} (${status}, ${paymentStatus})`, collected]);
+        }
       }
     });
 

@@ -7,17 +7,90 @@ import path from 'path';
 let docCache = null;
 let docPromise = null;
 
+const DEFAULT_CACHE_TTL_MS = 8000;
+const rowsCache = new Map();
+const rowsInFlight = new Map();
+const headerLoadedCache = new Map();
+
+/**
+ * Prefix text starting with formula trigger characters (+, =, -, @) with a leading
+ * apostrophe so Google Sheets stores it as literal text instead of #ERROR!.
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function sanitizeSheetText(value) {
+  if (value === null || value === undefined) return '';
+  const str = String(value);
+  if (!str) return '';
+  if (str.startsWith("'")) return str;
+  if (/^[+=\-@]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
+/**
+ * Strip the single leading apostrophe added by sanitizeSheetText when reading from Sheets.
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function unsanitizeSheetText(value) {
+  if (value === null || value === undefined) return '';
+  const str = String(value);
+  return str.startsWith("'") ? str.slice(1) : str;
+}
+
+function isRetryableSheetError(err) {
+  const msg = String(err?.message || '');
+  const status = err?.status || err?.response?.status || err?.code;
+  return (
+    status === 429 ||
+    status === 503 ||
+    msg.includes('429') ||
+    msg.includes('Quota') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('503') ||
+    msg.includes('ECONNRESET') ||
+    msg.includes('ETIMEDOUT')
+  );
+}
+
+/**
+ * Execute a Google Sheets operation with exponential backoff on rate-limit / transient errors.
+ * @template T
+ * @param {() => Promise<T>} fn
+ * @param {number} [maxAttempts]
+ * @returns {Promise<T>}
+ */
+export async function withSheetRetry(fn, maxAttempts = 4) {
+  let lastErr;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (isRetryableSheetError(err) && attempt < maxAttempts - 1) {
+        const delayMs = 500 * Math.pow(2, attempt) + Math.floor(Math.random() * 200);
+        await new Promise((r) => setTimeout(r, delayMs));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
 function loadEnvFallback() {
   if (!process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || !process.env.GOOGLE_PRIVATE_KEY || !process.env.GOOGLE_SHEET_ID) {
     try {
       dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
-    } catch (_) {}
+    } catch {}
     try {
       dotenv.config({ path: path.resolve(process.cwd(), '.env') });
-    } catch (_) {}
+    } catch {}
     try {
       dotenv.config();
-    } catch (_) {}
+    } catch {}
   }
 }
 
@@ -55,23 +128,9 @@ export async function getDoc() {
     });
 
     const doc = new GoogleSpreadsheet(sheetId, serviceAccountAuth);
-    let lastErr;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        await doc.loadInfo();
-        docCache = doc;
-        return doc;
-      } catch (err) {
-        lastErr = err;
-        const msg = String(err?.message || '');
-        if ((msg.includes('429') || msg.includes('Quota') || msg.includes('503')) && attempt < 2) {
-          await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
-          continue;
-        }
-        throw err;
-      }
-    }
-    throw lastErr;
+    await withSheetRetry(() => doc.loadInfo());
+    docCache = doc;
+    return doc;
   })();
 
   try {
@@ -156,7 +215,7 @@ export async function getSheet(name) {
   }
 
   // 5. If cache might be stale, refresh once and retry
-  await doc.loadInfo();
+  await withSheetRetry(() => doc.loadInfo());
   if (doc.sheetsByTitle[name]) {
     return doc.sheetsByTitle[name];
   }
@@ -180,14 +239,96 @@ export async function getOrCreateSheet(name, defaultHeaders = []) {
   try {
     return await getSheet(name);
   } catch {
-    const newSheet = await doc.addSheet({ title: name, headerValues: defaultHeaders });
+    const newSheet = await withSheetRetry(() =>
+      doc.addSheet({ title: name, headerValues: defaultHeaders })
+    );
     return newSheet;
   }
 }
 
 /**
- * Clear the cached document instance.
+ * Load header row with short TTL caching and 429 retry.
+ * @param {import('google-spreadsheet').GoogleSpreadsheetWorksheet} sheet
+ * @param {number} [ttlMs]
+ */
+export async function loadSheetHeaderRow(sheet, ttlMs = DEFAULT_CACHE_TTL_MS) {
+  const key = sheet.title;
+  const now = Date.now();
+  const cachedExpiry = headerLoadedCache.get(key) || 0;
+  if (sheet.headerValues && sheet.headerValues.length > 0 && cachedExpiry > now) {
+    return;
+  }
+  await withSheetRetry(() => sheet.loadHeaderRow());
+  headerLoadedCache.set(key, Date.now() + ttlMs);
+}
+
+/**
+ * Read worksheet rows with 429 retry, optional short TTL cache, and in-flight deduplication.
+ * @param {import('google-spreadsheet').GoogleSpreadsheetWorksheet} sheet
+ * @param {{ useCache?: boolean; ttlMs?: number }} [options]
+ */
+export async function getSheetRows(sheet, { useCache = false, ttlMs = DEFAULT_CACHE_TTL_MS } = {}) {
+  const key = sheet.title;
+  if (!useCache) {
+    return withSheetRetry(() => sheet.getRows());
+  }
+
+  const now = Date.now();
+  const cached = rowsCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached.rows;
+  }
+
+  if (rowsInFlight.has(key)) {
+    return rowsInFlight.get(key);
+  }
+
+  const promise = (async () => {
+    try {
+      const rows = await withSheetRetry(() => sheet.getRows());
+      rowsCache.set(key, { rows, expiresAt: Date.now() + ttlMs });
+      return rows;
+    } finally {
+      rowsInFlight.delete(key);
+    }
+  })();
+
+  rowsInFlight.set(key, promise);
+  return promise;
+}
+
+/**
+ * Invalidate cached rows/headers for a sheet (or all sheets when omitted).
+ * @param {string} [sheetName]
+ */
+export function invalidateSheetCache(sheetName) {
+  if (!sheetName) {
+    rowsCache.clear();
+    headerLoadedCache.clear();
+    return;
+  }
+  const normalize = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const candidates = new Set([sheetName, ...(SHEET_ALIASES[sheetName] || [])]);
+  const candNorms = new Set([...candidates].map(normalize));
+
+  for (const key of Array.from(rowsCache.keys())) {
+    if (candidates.has(key) || candNorms.has(normalize(key))) {
+      rowsCache.delete(key);
+    }
+  }
+  for (const key of Array.from(headerLoadedCache.keys())) {
+    if (candidates.has(key) || candNorms.has(normalize(key))) {
+      headerLoadedCache.delete(key);
+    }
+  }
+}
+
+/**
+ * Clear the cached document instance and row caches.
  */
 export function clearDocCache() {
   docCache = null;
+  rowsCache.clear();
+  rowsInFlight.clear();
+  headerLoadedCache.clear();
 }

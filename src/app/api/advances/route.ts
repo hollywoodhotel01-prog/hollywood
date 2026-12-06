@@ -1,5 +1,13 @@
 import { NextResponse } from 'next/server';
-import { getOrCreateSheet } from '@/lib/googleSheets';
+import {
+  getOrCreateSheet,
+  getSheetRows,
+  invalidateSheetCache,
+  loadSheetHeaderRow,
+  sanitizeSheetText,
+  unsanitizeSheetText,
+  withSheetRetry,
+} from '@/lib/googleSheets';
 import { requireStaff } from '@/lib/apiAuth';
 
 export const dynamic = 'force-dynamic';
@@ -20,13 +28,13 @@ const ADVANCE_HEADERS = [
 ];
 
 export async function GET(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ["admin", "manager", "accountant"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
     const sheet = await getOrCreateSheet('CustomerAdvances', ADVANCE_HEADERS);
-    await sheet.loadHeaderRow();
-    const rows = await sheet.getRows();
+    await loadSheetHeaderRow(sheet);
+    const rows = await getSheetRows(sheet, { useCache: true });
 
     const advances = rows
       .map((row: any) => {
@@ -39,7 +47,7 @@ export async function GET(req: Request) {
         return {
           id: row.get('AdvanceID') || '',
           guestName: row.get('GuestName') || '',
-          phone: row.get('Phone') || '',
+          phone: unsanitizeSheetText(row.get('Phone')),
           bookingId: row.get('BookingID') || '',
           depositDate: row.get('DepositDate') || '',
           totalAmount: total,
@@ -60,14 +68,14 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ["admin", "manager", "accountant"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
     const body = await req.json();
     const sheet = await getOrCreateSheet('CustomerAdvances', ADVANCE_HEADERS);
-    await sheet.loadHeaderRow();
-    const rows = await sheet.getRows();
+    await loadSheetHeaderRow(sheet);
+    const rows = await getSheetRows(sheet);
 
     const year = new Date().getFullYear();
     const existingIds = new Set(rows.map((r: any) => r.get('AdvanceID')).filter(Boolean));
@@ -91,11 +99,12 @@ export async function POST(req: Request) {
     const depositDate = body.depositDate || new Date().toISOString().split('T')[0];
     const status = body.status || (balanceRemaining <= 0 ? 'Fully Consumed' : 'Active');
     const createdAt = body.createdAt || new Date().toISOString();
+    const cleanPhone = String(body.phone || '');
 
     const newAdvance = {
       AdvanceID: advanceId,
       GuestName: body.guestName || '',
-      Phone: body.phone || '',
+      Phone: sanitizeSheetText(cleanPhone),
       BookingID: body.bookingId || '',
       DepositDate: depositDate,
       TotalAmount: totalAmount,
@@ -107,14 +116,15 @@ export async function POST(req: Request) {
       CreatedAt: createdAt,
     };
 
-    await sheet.addRow(newAdvance);
+    await withSheetRetry(() => sheet.addRow(newAdvance));
+    invalidateSheetCache('CustomerAdvances');
 
     return NextResponse.json({
       success: true,
       advance: {
         id: advanceId,
         guestName: newAdvance.GuestName,
-        phone: newAdvance.Phone,
+        phone: cleanPhone,
         bookingId: newAdvance.BookingID,
         depositDate: newAdvance.DepositDate,
         totalAmount: newAdvance.TotalAmount,
@@ -132,14 +142,14 @@ export async function POST(req: Request) {
 }
 
 export async function PUT(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ["admin", "manager", "accountant"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
     const body = await req.json();
     const sheet = await getOrCreateSheet('CustomerAdvances', ADVANCE_HEADERS);
-    await sheet.loadHeaderRow();
-    const rows = await sheet.getRows();
+    await loadSheetHeaderRow(sheet);
+    const rows = await getSheetRows(sheet);
 
     const rowToUpdate = rows.find((r: any) => r.get('AdvanceID') === body.id);
     if (!rowToUpdate) {
@@ -172,21 +182,22 @@ export async function PUT(req: Request) {
     }
 
     if (body.guestName) rowToUpdate.set('GuestName', body.guestName);
-    if (body.phone) rowToUpdate.set('Phone', body.phone);
+    if (body.phone !== undefined) rowToUpdate.set('Phone', sanitizeSheetText(body.phone));
     if (body.paymentMethod) rowToUpdate.set('PaymentMethod', body.paymentMethod);
     if (body.notes) {
       const existingNotes = rowToUpdate.get('Notes') || '';
       rowToUpdate.set('Notes', body.appendNote ? `${existingNotes} | ${body.notes}` : body.notes);
     }
 
-    await rowToUpdate.save();
+    await withSheetRetry(() => rowToUpdate.save());
+    invalidateSheetCache('CustomerAdvances');
 
     return NextResponse.json({
       success: true,
       advance: {
         id: body.id,
         guestName: rowToUpdate.get('GuestName'),
-        phone: rowToUpdate.get('Phone'),
+        phone: unsanitizeSheetText(rowToUpdate.get('Phone')),
         bookingId: rowToUpdate.get('BookingID'),
         depositDate: rowToUpdate.get('DepositDate'),
         totalAmount: total,
@@ -203,7 +214,7 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ["admin", "manager", "accountant"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -212,11 +223,12 @@ export async function DELETE(req: Request) {
     if (!id) return NextResponse.json({ success: false, error: 'ID required' }, { status: 400 });
 
     const sheet = await getOrCreateSheet('CustomerAdvances', ADVANCE_HEADERS);
-    const rows = await sheet.getRows();
+    const rows = await getSheetRows(sheet);
     const targetRow = rows.find((r: any) => r.get('AdvanceID') === id);
 
     if (targetRow) {
-      await targetRow.delete();
+      await withSheetRetry(() => targetRow.delete());
+      invalidateSheetCache('CustomerAdvances');
     }
 
     return NextResponse.json({ success: true });

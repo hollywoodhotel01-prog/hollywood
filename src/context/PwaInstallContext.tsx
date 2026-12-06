@@ -22,6 +22,13 @@ export interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
 }
 
+declare global {
+  interface Window {
+    __deferredPwaPrompt?: BeforeInstallPromptEvent | null;
+    __pwaInstalled?: boolean;
+  }
+}
+
 interface PwaInstallContextValue {
   mounted: boolean;
   isInstalled: boolean;
@@ -30,9 +37,12 @@ interface PwaInstallContextValue {
   isModalOpen: boolean;
   bannerDismissed: boolean;
   justInstalled: boolean;
+  iosProfileDownloaded: boolean;
+  iosProfileUrl: string;
   openInstallModal: () => void;
   closeInstallModal: () => void;
   dismissBanner: () => void;
+  downloadIosProfile: () => void;
   triggerInstall: () => Promise<void>;
 }
 
@@ -55,8 +65,26 @@ function getStandaloneSnapshot(): boolean {
   const nav = navigator as Navigator & { standalone?: boolean };
   return (
     window.matchMedia("(display-mode: standalone)").matches ||
-    nav.standalone === true
+    nav.standalone === true ||
+    window.__pwaInstalled === true
   );
+}
+
+function subscribeDeferredPrompt(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("pwa-prompt-ready", callback);
+  window.addEventListener("beforeinstallprompt", callback);
+  window.addEventListener("appinstalled", callback);
+  return () => {
+    window.removeEventListener("pwa-prompt-ready", callback);
+    window.removeEventListener("beforeinstallprompt", callback);
+    window.removeEventListener("appinstalled", callback);
+  };
+}
+
+function getDeferredPromptSnapshot(): BeforeInstallPromptEvent | null {
+  if (typeof window === "undefined") return null;
+  return window.__deferredPwaPrompt ?? null;
 }
 
 function detectPlatform(): PwaPlatform {
@@ -95,36 +123,62 @@ function isBannerCurrentlyDismissed(): boolean {
   }
 }
 
-export function PwaInstallProvider({ children }: { children: ReactNode }) {
+export function PwaInstallProvider({
+  children,
+  lang = "en",
+}: {
+  children: ReactNode;
+  lang?: string;
+}) {
   const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
   const isStandalone = useSyncExternalStore(
     subscribeStandalone,
     getStandaloneSnapshot,
     () => false
   );
+  const earlyDeferredPrompt = useSyncExternalStore(
+    subscribeDeferredPrompt,
+    getDeferredPromptSnapshot,
+    () => null
+  );
 
   const [installedEventFired, setInstalledEventFired] = useState(false);
-  const [deferredPrompt, setDeferredPrompt] =
+  const [localDeferredPrompt, setLocalDeferredPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
+  const [promptCleared, setPromptCleared] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [dismissedManually, setDismissedManually] = useState(false);
   const [justInstalled, setJustInstalled] = useState(false);
+  const [iosProfileDownloaded, setIosProfileDownloaded] = useState(false);
+
+  const locale = lang === "rw" ? "rw" : "en";
+  const iosProfileUrl = `/api/pwa/ios-profile?lang=${locale}`;
 
   const platform: PwaPlatform = mounted ? detectPlatform() : "desktop";
   const isInstalled = isStandalone || installedEventFired;
   const bannerDismissed =
     dismissedManually || (mounted ? isBannerCurrentlyDismissed() : false);
 
+  const deferredPrompt = promptCleared
+    ? null
+    : localDeferredPrompt ?? earlyDeferredPrompt;
+
   useEffect(() => {
     const handleBeforeInstallPrompt = (event: Event) => {
       event.preventDefault();
-      setDeferredPrompt(event as BeforeInstallPromptEvent);
+      const promptEvent = event as BeforeInstallPromptEvent;
+      window.__deferredPwaPrompt = promptEvent;
+      setPromptCleared(false);
+      setLocalDeferredPrompt(promptEvent);
     };
 
     let installedToastTimer: ReturnType<typeof setTimeout> | undefined;
     const handleAppInstalled = () => {
+      window.__deferredPwaPrompt = null;
+      window.__pwaInstalled = true;
       setInstalledEventFired(true);
-      setDeferredPrompt(null);
+      setLocalDeferredPrompt(null);
+      setPromptCleared(true);
       setIsModalOpen(false);
       setJustInstalled(true);
       installedToastTimer = setTimeout(() => {
@@ -159,25 +213,49 @@ export function PwaInstallProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const downloadIosProfile = useCallback(() => {
+    if (typeof document === "undefined") return;
+    const link = document.createElement("a");
+    link.href = iosProfileUrl;
+    link.download = "Hollywood-Hotel.mobileconfig";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setIosProfileDownloaded(true);
+  }, [iosProfileUrl]);
+
   const triggerInstall = useCallback(async () => {
-    if (deferredPrompt) {
+    const activePrompt = deferredPrompt ?? window.__deferredPwaPrompt ?? null;
+
+    if (activePrompt) {
       try {
-        await deferredPrompt.prompt();
-        const choice = await deferredPrompt.userChoice;
-        setDeferredPrompt(null);
+        await activePrompt.prompt();
+        const choice = await activePrompt.userChoice;
+        window.__deferredPwaPrompt = null;
+        setLocalDeferredPrompt(null);
+        setPromptCleared(true);
         if (choice.outcome === "accepted") {
+          window.__pwaInstalled = true;
           setInstalledEventFired(true);
           setIsModalOpen(false);
         }
       } catch {
-        setDeferredPrompt(null);
+        window.__deferredPwaPrompt = null;
+        setLocalDeferredPrompt(null);
+        setPromptCleared(true);
         setIsModalOpen(true);
       }
       return;
     }
 
+    if (platform === "ios" || platform === "ios-inapp") {
+      downloadIosProfile();
+      setIsModalOpen(true);
+      return;
+    }
+
     setIsModalOpen(true);
-  }, [deferredPrompt]);
+  }, [deferredPrompt, platform, downloadIosProfile]);
 
   const value = useMemo<PwaInstallContextValue>(
     () => ({
@@ -188,9 +266,12 @@ export function PwaInstallProvider({ children }: { children: ReactNode }) {
       isModalOpen,
       bannerDismissed,
       justInstalled,
+      iosProfileDownloaded,
+      iosProfileUrl,
       openInstallModal,
       closeInstallModal,
       dismissBanner,
+      downloadIosProfile,
       triggerInstall,
     }),
     [
@@ -201,9 +282,12 @@ export function PwaInstallProvider({ children }: { children: ReactNode }) {
       isModalOpen,
       bannerDismissed,
       justInstalled,
+      iosProfileDownloaded,
+      iosProfileUrl,
       openInstallModal,
       closeInstallModal,
       dismissBanner,
+      downloadIosProfile,
       triggerInstall,
     ]
   );
@@ -223,9 +307,12 @@ const FALLBACK_CONTEXT: PwaInstallContextValue = {
   isModalOpen: false,
   bannerDismissed: false,
   justInstalled: false,
+  iosProfileDownloaded: false,
+  iosProfileUrl: "/api/pwa/ios-profile?lang=en",
   openInstallModal: () => {},
   closeInstallModal: () => {},
   dismissBanner: () => {},
+  downloadIosProfile: () => {},
   triggerInstall: async () => {},
 };
 

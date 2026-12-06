@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { 
@@ -8,30 +8,23 @@ import {
   WifiOff, 
   RefreshCw, 
   CheckCircle2, 
-  AlertCircle, 
-  ChevronUp, 
-  ChevronDown, 
   Clock, 
-  X,
-  Layers,
-  ArrowUpRight
+  X
 } from "lucide-react";
 import { syncEngine, SyncEngineState } from "@/lib/syncEngine";
 import { getPendingSyncQueue, SyncQueueItem } from "@/lib/offlineDb";
 
+const subscribeNoop = () => () => {};
+
 export default function OfflineSyncBanner() {
   const pathname = usePathname();
   const isStaffPortal = Boolean(pathname?.includes("/dashboard"));
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
   const [state, setState] = useState<SyncEngineState>(syncEngine.getState());
   const [queueItems, setQueueItems] = useState<SyncQueueItem[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [showSyncSuccessToast, setShowSyncSuccessToast] = useState(false);
   const [prevStatus, setPrevStatus] = useState(state.status);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   useEffect(() => {
     const unsubscribe = syncEngine.subscribe((newState) => {

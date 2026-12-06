@@ -538,7 +538,7 @@ function BookingCheckoutContent() {
                     <span className="font-heading text-xl font-semibold text-[#11110F]">
                       RWF {currentPrice.toLocaleString()}
                     </span>
-                    <span className="text-xs text-[#11110F]/50"> / night</span>
+                    <span className="text-xs text-[#11110F]/50">{isRw ? " / ijoro" : " / night"}</span>
                   </>
                 ) : (
                   <span className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-full">
@@ -818,8 +818,8 @@ function BookingCheckoutContent() {
                   <div className="flex items-center justify-between text-xs text-[#11110F]/60">
                     <span>
                       RWF {currentPrice.toLocaleString()} × {days}{" "}
-                      {days === 1 ? "night" : "nights"}
-                      {currentRooms > 1 ? ` × ${currentRooms} rooms` : ""}
+                      {isRw ? "amajoro" : days === 1 ? "night" : "nights"}
+                      {currentRooms > 1 ? ` × ${currentRooms} ${isRw ? "ibyumba" : "rooms"}` : ""}
                     </span>
                     <span>RWF {totalRevenue.toLocaleString()}</span>
                   </div>

@@ -84,6 +84,7 @@ export interface ConferenceBooking {
   date: string;
   requirements: string;
   status: "Pending" | "Confirmed" | "Declined";
+  amount?: number;
   paymentMethod?: string;
   paymentStatus?: "Full Paid" | "Partially Paid" | "Not Yet Paid";
   createdAt?: string;
@@ -213,7 +214,7 @@ interface HotelContextType {
   addBooking: (booking: Omit<Booking, "id" | "status" | "amount"> & { amount?: number, paymentMethod?: string, price?: number, days?: number, discount?: number, status?: BookingStatus, phone?: string }) => Booking;
   updateBooking: (id: string, updates: Partial<Booking>) => void;
   conferenceBookings: ConferenceBooking[];
-  addConferenceBooking: (booking: Omit<ConferenceBooking, "id" | "status">) => Promise<ConferenceBooking>;
+  addConferenceBooking: (booking: Omit<ConferenceBooking, "id" | "status"> & { status?: "Pending" | "Confirmed" | "Declined" }) => Promise<ConferenceBooking>;
   updateConferenceBooking: (id: string, updates: Partial<ConferenceBooking>) => Promise<void>;
   deleteConferenceBooking: (id: string) => Promise<void>;
   inHouseGuests: InHouseGuest[];
@@ -393,7 +394,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
                 displayName: fbUser.displayName || undefined,
               };
             }
-          } catch (_) {}
+          } catch {}
 
           if (!userToSet) {
             const roster = STAFF_ROSTER[lowerEmail];
@@ -416,7 +417,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
                     displayName: freshFound.displayName,
                   };
                 }
-              } catch (_) {}
+              } catch {}
             }
           }
         }
@@ -472,7 +473,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
       const safeJson = async (res: Response): Promise<any> => {
         try {
           return await res.json();
-        } catch (e) {
+        } catch {
           return {};
         }
       };
@@ -577,7 +578,9 @@ export function HotelProvider({ children }: { children: ReactNode }) {
   // Fetch when user is logged in and Firebase session is ready
   useEffect(() => {
     if (currentUser && firebaseUser) {
-      loadAllFromServer();
+      queueMicrotask(() => {
+        void loadAllFromServer();
+      });
     }
   }, [currentUser, firebaseUser, loadAllFromServer]);
 
@@ -610,7 +613,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
             role = claimRole;
             displayName = displayName || fbUser.displayName || undefined;
           }
-        } catch (_) {}
+        } catch {}
       }
 
       if (!role) {
@@ -675,7 +678,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
   const logout = async () => {
     try {
       await signOut(auth);
-    } catch (_) {}
+    } catch {}
     setCurrentUser(null);
     setFirebaseUser(null);
     await setMetadata("cachedAuthUser", null);
@@ -852,12 +855,13 @@ export function HotelProvider({ children }: { children: ReactNode }) {
   };
 
   const addConferenceBooking = async (
-    booking: Omit<ConferenceBooking, "id" | "status">
+    booking: Omit<ConferenceBooking, "id" | "status"> & { status?: "Pending" | "Confirmed" | "Declined" }
   ): Promise<ConferenceBooking> => {
     const savedBooking: ConferenceBooking = {
       ...booking,
       id: `CB-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`,
-      status: "Pending",
+      status: booking.status || "Pending",
+      amount: booking.amount || 0,
       createdAt: new Date().toISOString(),
     };
 
@@ -958,26 +962,23 @@ export function HotelProvider({ children }: { children: ReactNode }) {
       id: `IG-${Date.now()}`,
       checkedInAt: new Date().toISOString(),
     };
+    const existingRoom = roomsData.find((r) => r.id === guest.roomAssigned);
     setInHouseGuests((prev) => [newGuest, ...prev]);
     setRoomsData((prev) =>
       prev.map((r) => (r.id === guest.roomAssigned ? { ...r, status: "Occupied" } : r))
     );
 
     putItemToStore(STORES.GUESTS, newGuest).catch(console.error);
+    if (existingRoom) {
+      putItemToStore(STORES.ROOMS, { ...existingRoom, status: "Occupied" }).catch(console.error);
+    }
 
+    // POST /api/guests updates both InHouseGuests and Room status to Occupied server-side
     syncEngine.queueMutation(
       "/api/guests",
       "POST",
       newGuest,
       `Check-in guest ${newGuest.fullName} into Room ${newGuest.roomAssigned}`
-    ).catch(console.error);
-
-    // Sync updated room status
-    syncEngine.queueMutation(
-      `/api/rooms/${newGuest.roomAssigned}`,
-      "PUT",
-      { status: "Occupied" },
-      `Update Room ${newGuest.roomAssigned} status to Occupied`
     ).catch(console.error);
   };
 
@@ -987,20 +988,19 @@ export function HotelProvider({ children }: { children: ReactNode }) {
     deleteItemFromStore(STORES.GUESTS, id).catch(console.error);
 
     if (guest) {
+      const existingRoom = roomsData.find((r) => r.id === guest.roomAssigned);
       setRoomsData((prev) =>
         prev.map((r) => (r.id === guest.roomAssigned ? { ...r, status: "Available" } : r))
       );
+      if (existingRoom) {
+        putItemToStore(STORES.ROOMS, { ...existingRoom, status: "Available" }).catch(console.error);
+      }
+      // DELETE /api/guests/[id] also resets Room status to Available server-side
       syncEngine.queueMutation(
-        `/api/guests/${id}`,
+        `/api/guests/${encodeURIComponent(id)}`,
         "DELETE",
         null,
         `Check out guest ${guest.fullName}`
-      ).catch(console.error);
-      syncEngine.queueMutation(
-        `/api/rooms/${guest.roomAssigned}`,
-        "PUT",
-        { status: "Available" },
-        `Update Room ${guest.roomAssigned} status to Available`
       ).catch(console.error);
     }
   };
@@ -1012,7 +1012,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
       putItemToStore(STORES.ROOMS, { ...existing, status }).catch(console.error);
     }
     syncEngine.queueMutation(
-      `/api/rooms/${roomId}`,
+      `/api/rooms/${encodeURIComponent(roomId)}`,
       "PUT",
       { status },
       `Set Room ${roomId} status to ${status}`
@@ -1037,7 +1037,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
     setRoomsData((prev) => prev.map((r) => (r.id === roomId ? updated : r)));
     await putItemToStore(STORES.ROOMS, updated);
     syncEngine.queueMutation(
-      `/api/rooms/${roomId}`,
+      `/api/rooms/${encodeURIComponent(roomId)}`,
       "PUT",
       updates,
       `Edit Room ${roomId}`
@@ -1048,7 +1048,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
     setRoomsData((prev) => prev.filter((r) => r.id !== roomId));
     await deleteItemFromStore(STORES.ROOMS, roomId);
     syncEngine.queueMutation(
-      `/api/rooms/${roomId}`,
+      `/api/rooms/${encodeURIComponent(roomId)}`,
       "DELETE",
       null,
       `Delete Room ${roomId}`

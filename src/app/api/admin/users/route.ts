@@ -3,12 +3,13 @@ import {
   getStaffUsers,
   createStaffUser,
   deleteStaffUser,
+  readUsersFile,
   UserRole,
 } from "@/lib/firebaseAdmin";
 import { requireStaff } from "@/lib/apiAuth";
 
 export async function GET(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, ["admin", "manager"]);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -33,6 +34,13 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { success: false, error: "Email, password, and role are required." },
         { status: 400 }
+      );
+    }
+
+    if (auth.staff.role === "manager" && role === "admin") {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: managers cannot create administrator accounts." },
+        { status: 403 }
       );
     }
 
@@ -68,6 +76,22 @@ export async function DELETE(req: Request) {
         { success: false, error: "User UID or Email is required for deletion." },
         { status: 400 }
       );
+    }
+
+    if (auth.staff.role === "manager") {
+      const users = await readUsersFile();
+      const target = users.find(
+        (u) => (uid && u.uid === uid) || (email && u.email.toLowerCase() === email.toLowerCase())
+      );
+      if (
+        target?.role === "admin" ||
+        (email && email.trim().toLowerCase() === "admin@hollywoodhotel.rw")
+      ) {
+        return NextResponse.json(
+          { success: false, error: "Forbidden: managers cannot delete administrator accounts." },
+          { status: 403 }
+        );
+      }
     }
 
     await deleteStaffUser(uid || "", email);
