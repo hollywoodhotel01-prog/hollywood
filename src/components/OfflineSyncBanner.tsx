@@ -95,7 +95,7 @@ export default function OfflineSyncBanner() {
               className="bg-emerald-900/90 text-emerald-100 border border-emerald-500/50 backdrop-blur-md px-4 py-2.5 rounded-2xl shadow-xl flex items-center gap-2.5 text-xs font-semibold"
             >
               <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
-              <span>All offline changes synchronized successfully with Wi-Fi!</span>
+              <span>All offline changes synchronized successfully!</span>
               <button
                 onClick={() => setShowSyncSuccessToast(false)}
                 className="text-emerald-300 hover:text-white ml-1 p-0.5"
@@ -127,8 +127,8 @@ export default function OfflineSyncBanner() {
                 </span>
                 <span className="font-medium text-[11px] text-black/80">
                   {state.pendingCount > 0
-                    ? `${state.pendingCount} change${state.pendingCount > 1 ? "s" : ""} queued for Wi-Fi sync`
-                    : "Working locally · Auto-syncs on Wi-Fi"}
+                    ? `${state.pendingCount} change${state.pendingCount > 1 ? "s" : ""} queued for sync`
+                    : "Working locally · Auto-syncs when online"}
                 </span>
               </div>
               <button
@@ -136,7 +136,7 @@ export default function OfflineSyncBanner() {
                   e.stopPropagation();
                   handleManualSync();
                 }}
-                title="Check Wi-Fi and Sync Now"
+                title="Check Connection and Sync Now"
                 className="ml-1 p-1.5 bg-black/10 hover:bg-black/20 rounded-lg text-black transition-colors"
               >
                 <RefreshCw size={13} />
@@ -153,7 +153,7 @@ export default function OfflineSyncBanner() {
               <RefreshCw size={15} className="animate-spin text-white shrink-0" />
               <div className="flex flex-col text-left">
                 <span className="font-extrabold uppercase tracking-wider text-[11px]">
-                  Wi-Fi Reconnected
+                  Connection Restored
                 </span>
                 <span className="font-medium text-[11px] text-blue-100">
                   Synchronizing {state.pendingCount} offline change{state.pendingCount > 1 ? "s" : ""}...
@@ -169,7 +169,7 @@ export default function OfflineSyncBanner() {
               onClick={() => setIsModalOpen(true)}
             >
               <div className="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></div>
-              <span>{state.pendingCount} pending Wi-Fi sync</span>
+              <span>{state.pendingCount} pending sync</span>
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -238,7 +238,9 @@ export default function OfflineSyncBanner() {
                         ? "Device is disconnected. Changes are stored locally."
                         : state.isSyncing
                         ? "Synchronizing pending data with Google Sheets..."
-                        : "Connected to Wi-Fi. All data is synchronized."}
+                        : state.pendingCount > 0
+                        ? "Connected to internet. Pending items ready to sync."
+                        : "Connected to internet. All data is synchronized."}
                     </p>
                   </div>
                 </div>
@@ -270,7 +272,7 @@ export default function OfflineSyncBanner() {
                       {!state.isOnline
                         ? "Offline (Local Storage Mode)"
                         : state.isSyncing
-                        ? "Syncing via Wi-Fi..."
+                        ? "Syncing online..."
                         : "Online & Connected"}
                     </span>
                   </div>
@@ -303,7 +305,7 @@ export default function OfflineSyncBanner() {
                       No pending changes
                     </p>
                     <p className="text-xs text-zinc-500 mt-1">
-                      Everything you do offline is automatically queued here and synced when Wi-Fi is available.
+                      Everything you do offline is automatically queued here and synced when internet is available.
                     </p>
                   </div>
                 ) : (
@@ -313,7 +315,7 @@ export default function OfflineSyncBanner() {
                         key={item.id}
                         className="p-3 rounded-xl bg-zinc-900/80 border border-zinc-800/80 flex items-start justify-between gap-3 text-xs"
                       >
-                        <div className="space-y-1">
+                        <div className="space-y-1 min-w-0">
                           <div className="font-semibold text-zinc-200">
                             {item.description || `${item.method} ${item.endpoint}`}
                           </div>
@@ -325,20 +327,41 @@ export default function OfflineSyncBanner() {
                               {item.method}
                             </span>
                             <span>•</span>
-                            <span className="text-zinc-400">{item.endpoint}</span>
+                            <span className="text-zinc-400 truncate">{item.endpoint}</span>
                           </div>
+                          {item.status === "failed" && item.lastError && (
+                            <p className="text-[11px] text-red-400 break-words">
+                              {item.lastError}
+                            </p>
+                          )}
                         </div>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${
-                            item.status === "syncing"
-                              ? "bg-blue-500/20 text-blue-300"
-                              : item.status === "failed"
-                              ? "bg-red-500/20 text-red-300"
-                              : "bg-amber-500/20 text-amber-300"
-                          }`}
-                        >
-                          {item.status}
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              item.status === "syncing"
+                                ? "bg-blue-500/20 text-blue-300"
+                                : item.status === "failed"
+                                ? "bg-red-500/20 text-red-300"
+                                : "bg-amber-500/20 text-amber-300"
+                            }`}
+                          >
+                            {item.status}
+                          </span>
+                          {item.status === "failed" && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await syncEngine.discardQueueItem(item.id);
+                                const updated = await getPendingSyncQueue();
+                                setQueueItems(updated);
+                              }}
+                              title="Dismiss failed item"
+                              className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
+                            >
+                              <X size={12} />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>

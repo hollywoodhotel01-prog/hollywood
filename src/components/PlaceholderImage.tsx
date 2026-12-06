@@ -16,7 +16,6 @@ const labelToImageMap: Record<string, string> = {
   "Photo: Standard Room": "/sta.webp",
   "Photo: Deluxe Room": "/bed.webp",
   "Photo: Executive Room": "/vip.webp",
-  "Photo: Hollywood Suite": "/lux.webp",
   "Room View": "/bed.webp",
   
   // Conference Page

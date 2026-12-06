@@ -54,15 +54,6 @@
           ]
         },
         {
-          "name": "Hollywood Suite",
-          "description": "Icyumba cyacu cyihariye kifite aho kwicarira hatandukanye, ukareba umujyi wose kandi ikagira ibyiza byinshi byerekana ubwiza.",
-          "amenities": [
-            "Amafunguro Yose Arimo",
-            "Kuringaniza Umwuka",
-            "Kaminibare"
-          ]
-        },
-        {
           "name": "Presidential Suite",
           "description": "Icyiza kuruta ibindi. Etaje yose ifite uwukwitaho wihariye, aho kurira hanini, n'icyumba cy'ikiraro kinini cyane.",
           "amenities": [
@@ -394,7 +385,7 @@
   },
   "rooms": {
     "title": "Ibyumba",
-    "subtitle": "Amoko atanu y'ibyumba byiza cyane — kuva ku byumba bisanzwe byiza kugeza kuri Presidential Suite yacu yihariye.",
+    "subtitle": "Amoko ane y'ibyumba byiza cyane — kuva ku byumba bisanzwe byiza kugeza kuri Executive Suite yacu yihariye.",
     "night": "/ ijoro",
     "amenities": "Ibyiza bihari",
     "bookThisRoom": "Saba Iki Cyumba",
@@ -405,8 +396,6 @@
     "deluxeDesc": "Kinini kandi cyiza kurushaho. Cyiza ku bashakanye cyangwa abanyemari bashaka ahantu hagutse ho kuruhukira.",
     "executiveRoom": "Icyumba cya Executive",
     "executiveDesc": "Kwiyakira byo ku rwego rwo hejuru harimo aho gukorera no kwidagadura ku munyamwuga ushaka ibirenzeho.",
-    "hollywoodSuite": "Hollywood Suite",
-    "hollywoodDesc": "Icyumba cyacu cyihariye kifite aho kwicarira hatandukanye, ukareba umujyi wose kandi ikagira ibyiza byinshi.",
     "presidentialSuite": "Presidential Suite",
     "presidentialDesc": "Icyiza kuruta ibindi muri Hollywood Hotel. Etaje yose, icyumba cy'ikiraro kinini, uwukwitaho wihariye, aho kurira wenyine, na terasi ureberaho.",
     "tagPopular": "Ikunzwe",

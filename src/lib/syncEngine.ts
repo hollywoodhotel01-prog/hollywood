@@ -200,6 +200,11 @@ class SyncEngine {
     return item;
   }
 
+  public async discardQueueItem(id: string): Promise<void> {
+    await removeSyncQueueItem(id);
+    await this.updatePendingCount();
+  }
+
   /**
    * Drain the synchronization queue in chronological order (FIFO).
    */
@@ -251,7 +256,9 @@ class SyncEngine {
             synced++;
           } else if (res.status === 401 || res.status === 403) {
             // Auth error: keep in queue until user re-authenticates
-            throw new Error(`Authentication required (HTTP ${res.status})`);
+            const errBody = await res.json().catch(() => null);
+            const detail = errBody?.error ? `: ${errBody.error}` : "";
+            throw new Error(`Authentication required (HTTP ${res.status})${detail}`);
           } else if (res.status === 400 || res.status === 404 || res.status === 409) {
             // Non-recoverable client error or conflict, remove so queue is not permanently stuck, but surface error
             console.warn(`Sync item ${item.id} received status ${res.status}. Removing from queue.`);
@@ -260,7 +267,9 @@ class SyncEngine {
             failed++;
           } else {
             // Server error 5xx: keep in queue for next retry
-            throw new Error(`Server returned HTTP ${res.status}`);
+            const errBody = await res.json().catch(() => null);
+            const detail = errBody?.error ? `: ${errBody.error}` : "";
+            throw new Error(`Server returned HTTP ${res.status}${detail}`);
           }
         } catch (itemErr: unknown) {
           failed++;

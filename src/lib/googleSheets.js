@@ -255,8 +255,14 @@ export async function loadSheetHeaderRow(sheet, ttlMs = DEFAULT_CACHE_TTL_MS) {
   const key = sheet.title;
   const now = Date.now();
   const cachedExpiry = headerLoadedCache.get(key) || 0;
-  if (sheet.headerValues && sheet.headerValues.length > 0 && cachedExpiry > now) {
-    return;
+  if (cachedExpiry > now) {
+    try {
+      if (sheet.headerValues && sheet.headerValues.length > 0) {
+        return;
+      }
+    } catch {
+      // Header values not yet loaded on this sheet instance; load below
+    }
   }
   await withSheetRetry(() => sheet.loadHeaderRow());
   headerLoadedCache.set(key, Date.now() + ttlMs);

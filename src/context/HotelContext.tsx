@@ -70,7 +70,6 @@ export const ROOM_PRICES: Record<string, number> = {
   "Deluxe Room": 120000,
   "Executive Suite": 200000,
   "Executive Room": 200000,
-  "Hollywood Suite": 180000,
   "Presidential Suite": 250000,
   "Luxury Room": 120000,
 };

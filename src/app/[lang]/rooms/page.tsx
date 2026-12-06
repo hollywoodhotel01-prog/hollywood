@@ -106,8 +106,8 @@ export default function RoomsPage() {
           </h1>
           <p className="text-gray-600 text-base sm:text-lg font-normal max-w-2xl mx-auto">
             {isRw
-              ? "Reba ibyiciro byacu by'ibyumba — Standard, Superior, Deluxe, Executive Suite, na Hollywood Suite — bifite ibikoresho byose n'ibiciro bya Reception."
-              : "Discover our five premier room categories — Standard, Superior, Deluxe, Executive Suite, and Hollywood Suite — all tuned with extraordinary amenities and live reception pricing."}
+              ? "Reba ibyiciro byacu bine by'ibyumba — Standard, Superior, Deluxe, na Executive Suite — bifite ibikoresho byose n'ibiciro bya Reception."
+              : "Discover our four premier room categories — Standard, Superior, Deluxe, and Executive Suite — all tuned with extraordinary amenities and live reception pricing."}
           </p>
         </div>
       </div>

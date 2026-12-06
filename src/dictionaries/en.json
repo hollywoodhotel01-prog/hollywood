@@ -54,15 +54,6 @@
           ]
         },
         {
-          "name": "Hollywood Suite",
-          "description": "Our signature suite with separate living areas, panoramic views, and luxury amenities that define glamour.",
-          "amenities": [
-            "All Meals Included",
-            "Climate Control",
-            "Minibar"
-          ]
-        },
-        {
           "name": "Presidential Suite",
           "description": "The pinnacle of luxury. A full private floor experience with butler service, grand dining, and an opulent master bedroom.",
           "amenities": [
@@ -394,7 +385,7 @@
   },
   "rooms": {
     "title": "Rooms & Suites",
-    "subtitle": "Five tiers of luxury accommodation — from comfortable standard rooms to our exclusive Presidential Suite.",
+    "subtitle": "Four tiers of luxury accommodation — from comfortable standard rooms to our exclusive Executive Suite.",
     "night": "/ night",
     "amenities": "Amenities",
     "bookThisRoom": "Book This Room",
@@ -405,8 +396,6 @@
     "deluxeDesc": "Spacious comfort with extra amenities. Ideal for couples or business travelers needing more room to relax and unwind.",
     "executiveRoom": "Executive Room",
     "executiveDesc": "Premium comfort with a dedicated workspace and premium finishes for the traveling professional who demands more.",
-    "hollywoodSuite": "Hollywood Suite",
-    "hollywoodDesc": "Our signature suite offering a separate living area, premium city views, and luxury amenities that define glamour.",
     "presidentialSuite": "Presidential Suite",
     "presidentialDesc": "The pinnacle of Hollywood Hotel luxury. An entire private floor with a grand master bedroom, personal butler, private dining room, and a terrace with panoramic views.",
     "tagPopular": "Popular",

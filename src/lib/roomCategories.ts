@@ -161,38 +161,6 @@ export const ROOM_CATEGORIES: RoomCategory[] = [
       { title: "Sky View at Night", image: "/night.webp", tag: "Sky View", description: "Magical night lights and star-filled sky" },
     ],
   },
-  {
-    id: "hollywood-suite",
-    name: "Hollywood Suite",
-    slug: "hollywood-suite",
-    typeMatch: ["Hollywood Suite", "hollywood suite", "Hollywood VIP", "VIP Suite"],
-    defaultPrice: 250000,
-    image: "/vip.webp",
-    badge: "Signature VIP Residence",
-    shortDescription: "Flagship luxury residence featuring private VIP lounge, expansive terrace balcony, panoramic sky view, and designer bathroom.",
-    checkoutOffer: "Offered with flagship VIP lounge, expansive terrace balcony, panoramic sky view, and luxury bathroom.",
-    detailedDescription: "Our flagship signature suite offering unmatched privacy, spacious lounge entertaining area, panoramic terrace balcony, smart media entertainment, and premium master bedroom comfort.",
-    specs: {
-      size: "85 m²",
-      bed: "Signature King Bed",
-      capacity: "Up to 4 Guests",
-      view: "Panoramic VIP Terrace & Sky View",
-    },
-    amenities: [
-      { name: "Signature VIP Saloon", iconName: "Crown", photo: "/vip.webp", detail: "Private luxury lounge with executive seating" },
-      { name: "Panoramic Terrace", iconName: "Sun", photo: "/balcony.webp", detail: "Expansive balcony overlooking the hills" },
-      { name: "Sky View Suite", iconName: "Sparkles", photo: "/night.webp", detail: "Floor-to-ceiling sky horizon windows" },
-      { name: "Designer Bathroom", iconName: "Droplets", photo: "/bath.webp", detail: "Modern walk-in rainfall shower & robes" },
-      { name: "Walk-in Wardrobe", iconName: "Shirt", photo: "/robe.webp", detail: "Full wardrobe storage and dressing mirror" },
-      { name: "Master King Bedroom", iconName: "Bed", photo: "/bed.webp", detail: "Signature orthopedic king bed suite" },
-    ],
-    gallery: [
-      { title: "Signature VIP Lounge", image: "/vip.webp", tag: "VIP Lounge", description: "Private luxury entertaining lounge" },
-      { title: "Master King Suite", image: "/bed.webp", tag: "Bedroom", description: "Plush signature king bed with luxury bedding" },
-      { title: "Panoramic Balcony", image: "/balcony.webp", tag: "Terrace", description: "Expansive private terrace balcony" },
-      { title: "Designer Bathroom", image: "/bath.webp", tag: "Bathroom", description: "Modern walk-in bathroom with premium amenities" },
-    ],
-  },
 ];
 
 export interface CategoryPriceStatus<T extends { type?: string; price?: number } = { type?: string; price?: number }> {
