@@ -3,10 +3,20 @@
 import { useHotel } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { getSaunaEarnedAmount, isActiveSaunaSession } from "@/lib/financeCalculations";
+import {
+  ReportPeriod,
+  extractIsoDate,
+  formatReadableDate,
+  getDateRangeForPeriod,
+  getTodayIso,
+  isDateInPeriod,
+  shiftIsoDate,
+} from "@/lib/dateFilters";
+import ReportDateFilterBar from "@/components/ReportDateFilterBar";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Users, Calendar, CheckCircle, DollarSign,
-  ClipboardList, CreditCard, UserCog, ChevronRight,
+  ClipboardList, CreditCard, UserCog, ChevronLeft, ChevronRight,
   TrendingUp, TrendingDown, BarChart3, X, FileText,
   Hotel, ConciergeBell, ArrowUpRight, ArrowDownRight,
   Layers, CalendarDays, Star, Flame,
@@ -50,38 +60,40 @@ export default function AdminDashboardPage() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [showReports]);
 
-  // ── Date Filtering (for stats) ───────────────────────────────────
-  const [selectedMonth, setSelectedMonth] = useState("all");
+  // ── Date Filtering (for stats: Today by default) ──────────────────
+  const today = getTodayIso();
+  const [period, setPeriod] = useState<ReportPeriod>("today");
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIso());
+  const [drawerDate, setDrawerDate] = useState<string>(() => getTodayIso());
+  const activeRange = getDateRangeForPeriod(period, selectedDate, lang);
 
   const filteredBookings = useMemo(() => {
-    if (selectedMonth === "all") return bookings;
-    return bookings.filter(b => b.checkIn.startsWith(selectedMonth));
-  }, [bookings, selectedMonth]);
+    return bookings.filter(
+      (b) =>
+        isDateInPeriod(b.checkIn, period, selectedDate) ||
+        isDateInPeriod(b.advanceDate, period, selectedDate)
+    );
+  }, [bookings, period, selectedDate]);
 
   const filteredConfBookings = useMemo(() => {
-    if (selectedMonth === "all") return conferenceBookings;
-    return conferenceBookings.filter(b => b.date.startsWith(selectedMonth));
-  }, [conferenceBookings, selectedMonth]);
+    return conferenceBookings.filter((b) => isDateInPeriod(b.date, period, selectedDate));
+  }, [conferenceBookings, period, selectedDate]);
 
   const filteredSaunaBookings = useMemo(() => {
-    if (selectedMonth === "all") return saunaBookings;
-    return saunaBookings.filter(s => s.date.startsWith(selectedMonth));
-  }, [saunaBookings, selectedMonth]);
+    return saunaBookings.filter((s) => isDateInPeriod(s.date, period, selectedDate));
+  }, [saunaBookings, period, selectedDate]);
 
   const filteredExpenses = useMemo(() => {
-    if (selectedMonth === "all") return expenses;
-    return expenses.filter(e => e.date.startsWith(selectedMonth));
-  }, [expenses, selectedMonth]);
+    return expenses.filter((e) => isDateInPeriod(e.date, period, selectedDate));
+  }, [expenses, period, selectedDate]);
 
   const filteredOtherRevenues = useMemo(() => {
-    if (selectedMonth === "all") return otherRevenues;
-    return otherRevenues.filter(r => r.date.startsWith(selectedMonth));
-  }, [otherRevenues, selectedMonth]);
+    return otherRevenues.filter((r) => isDateInPeriod(r.date, period, selectedDate));
+  }, [otherRevenues, period, selectedDate]);
 
   const filteredDailySales = useMemo(() => {
-    if (selectedMonth === "all") return dailySalesHistory || [];
-    return (dailySalesHistory || []).filter(h => h.date.startsWith(selectedMonth));
-  }, [dailySalesHistory, selectedMonth]);
+    return (dailySalesHistory || []).filter((h) => isDateInPeriod(h.date, period, selectedDate));
+  }, [dailySalesHistory, period, selectedDate]);
 
   // ── Monthly Financial Report ──────────────────────────────────────
   const monthlyReport = useMemo(() => {
@@ -124,22 +136,29 @@ export default function AdminDashboardPage() {
   };
 
   // ── Report Computations ───────────────────────────────────────────
-  const today = new Date().toISOString().split("T")[0];
   const thisMonth = today.substring(0, 7);
 
-  // Daily
-  const todayBookings = bookings.filter(b => b.checkIn === today);
-  const todayConferences = conferenceBookings.filter(b => b.date === today);
-  const todaySauna = saunaBookings.filter(s => s.date === today);
-  const todaySaunaRevenue = todaySauna.reduce((s, b) => s + getSaunaEarnedAmount(b), 0);
-  const todayPosRevenue = (dailySalesHistory || []).filter(h => h.date?.startsWith(today)).reduce((s, h) => s + (h.totalSales || 0), 0);
-  const todayOtherRevenue = otherRevenues.filter(r => r.date?.startsWith(today)).reduce((s, r) => s + (r.amount || 0), 0);
-  const todayRevenue =
-    todayBookings.filter(b => b.status === "Confirmed").reduce((s, b) => s + (b.amount || 0), 0) +
-    todaySaunaRevenue +
-    todayPosRevenue +
-    todayOtherRevenue;
-  const todayCheckouts = bookings.filter(b => b.checkOut === today);
+  // Drawer Daily (follows drawerDate, Today by default)
+  const dayBookings = bookings.filter((b) => extractIsoDate(b.checkIn) === drawerDate);
+  const dayConferences = conferenceBookings.filter((c) => extractIsoDate(c.date) === drawerDate);
+  const daySauna = saunaBookings.filter((s) => extractIsoDate(s.date) === drawerDate);
+  const daySaunaRevenue = daySauna.reduce((s, b) => s + getSaunaEarnedAmount(b), 0);
+  const dayPosRevenue = (dailySalesHistory || [])
+    .filter((h) => extractIsoDate(h.date) === drawerDate)
+    .reduce((s, h) => s + (h.totalSales || 0), 0);
+  const dayOtherRevenue = otherRevenues
+    .filter((r) => extractIsoDate(r.date) === drawerDate)
+    .reduce((s, r) => s + (r.amount || 0), 0);
+  const dayConfRevenue = dayConferences
+    .filter((c) => c.status === "Confirmed")
+    .reduce((s, c) => s + ((c as any).amount || 0), 0);
+  const dayRevenue =
+    dayBookings.filter((b) => b.status === "Confirmed").reduce((s, b) => s + (b.amount || 0), 0) +
+    daySaunaRevenue +
+    dayConfRevenue +
+    dayPosRevenue +
+    dayOtherRevenue;
+  const dayCheckouts = bookings.filter((b) => extractIsoDate(b.checkOut) === drawerDate);
 
   // Monthly
   const monthBookings = bookings.filter(b => b.checkIn.startsWith(thisMonth));
@@ -214,31 +233,36 @@ export default function AdminDashboardPage() {
         </div>
 
         {/* Period Filter + Reports Button */}
-        <div className="flex items-center gap-2.5 flex-wrap self-start">
-          <select
-            aria-label="Filter dashboard statistics by month"
-            value={selectedMonth}
-            onChange={(e) => setSelectedMonth(e.target.value)}
-            className="px-3.5 py-2 sm:py-3 bg-white border-2 border-gray-200 rounded-xl sm:rounded-2xl font-bold text-xs sm:text-sm text-black focus:outline-none focus:border-gold cursor-pointer shadow-xs"
-          >
-            <option value="all">{lang === "rw" ? "Igihe Cyose" : "All Time"}</option>
-            {monthlyReport.map((m) => (
-              <option key={m.month} value={m.month}>
-                {formatMonth(m.month)}
-              </option>
-            ))}
-          </select>
+        <div className="flex flex-col sm:flex-row sm:items-start gap-2.5 self-start">
+          <ReportDateFilterBar
+            period={period}
+            onPeriodChange={setPeriod}
+            selectedDate={selectedDate}
+            onDateChange={setSelectedDate}
+            lang={lang}
+            compact
+            align="right"
+          />
 
           <button
             id="open-reports-btn"
             onClick={() => setShowReports(true)}
-            className="flex items-center gap-2 px-4 py-2 sm:px-6 sm:py-3 bg-black text-white rounded-xl sm:rounded-2xl font-bold text-xs sm:text-sm hover:bg-gray-900 transition-all shadow-sm hover:shadow-md group whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-2 px-4 py-2 sm:px-5 sm:py-2.5 bg-black text-white rounded-xl sm:rounded-2xl font-bold text-xs sm:text-sm hover:bg-gray-900 transition-all shadow-sm hover:shadow-md group whitespace-nowrap cursor-pointer self-start"
           >
             <FileText size={15} className="text-gold group-hover:scale-110 transition-transform" />
             <span>{(d as any).reportsBtn || "Reports"}</span>
             <span className="ml-1 text-[10px] bg-gold text-black font-black px-1.5 py-0.5 rounded-full">3</span>
           </button>
         </div>
+      </div>
+
+      {/* Active Report Period Indicator */}
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 font-bold">
+          <CalendarDays size={13} className="text-amber-600" />
+          {activeRange.label}
+        </span>
+        <span className="text-gray-400 font-medium">{activeRange.shortRange}</span>
       </div>
 
       {/* Stats */}
@@ -669,20 +693,73 @@ export default function AdminDashboardPage() {
                 {/* ── DAILY REPORT ── */}
                 {reportTab === "daily" && (
                   <motion.div key="daily" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
-                    <div className="flex items-center gap-2 mb-1">
-                      <CalendarDays size={15} className="text-gold" />
-                      <span className="text-xs font-black text-gray-500 uppercase tracking-wider">
-                        {(d as any).todaysSnapshot || "Today's Snapshot"} — {new Date().toLocaleDateString(lang === 'rw' ? "rw-RW" : "en-RW", { dateStyle: "medium" })}
-                      </span>
+                    <div className="flex flex-col gap-2 mb-1">
+                      <div className="flex items-center gap-2">
+                        <CalendarDays size={15} className="text-gold" />
+                        <span className="text-xs font-black text-gray-500 uppercase tracking-wider">
+                          {drawerDate === today
+                            ? ((d as any).todaysSnapshot || "Today's Snapshot")
+                            : (lang === "rw" ? "Raporo y'Umunsi" : "Daily Snapshot")} — {formatReadableDate(drawerDate, lang)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-xl px-2 py-1.5 self-start">
+                        <button
+                          type="button"
+                          onClick={() => setDrawerDate(shiftIsoDate(drawerDate, -1))}
+                          aria-label="Previous day"
+                          className="p-1 rounded-lg text-gray-600 hover:text-black hover:bg-gray-200 transition-colors cursor-pointer"
+                        >
+                          <ChevronLeft size={15} />
+                        </button>
+                        <input
+                          type="date"
+                          value={drawerDate}
+                          max={today}
+                          aria-label="Select snapshot date"
+                          onChange={(e) => {
+                            if (e.target.value) setDrawerDate(e.target.value);
+                          }}
+                          className="text-xs font-bold text-black bg-transparent border-none focus:outline-none cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          disabled={drawerDate >= today}
+                          onClick={() => {
+                            const next = shiftIsoDate(drawerDate, 1);
+                            setDrawerDate(next > today ? today : next);
+                          }}
+                          aria-label="Next day"
+                          className="p-1 rounded-lg text-gray-600 hover:text-black hover:bg-gray-200 transition-colors disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                        >
+                          <ChevronRight size={15} />
+                        </button>
+                        {drawerDate !== today ? (
+                          <button
+                            type="button"
+                            onClick={() => setDrawerDate(today)}
+                            className="ml-1 px-2 py-0.5 rounded-lg bg-amber-100 text-amber-800 text-[11px] font-black cursor-pointer"
+                          >
+                            {lang === "rw" ? "Uyu Munsi" : "Today"}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setDrawerDate(shiftIsoDate(today, -1))}
+                            className="ml-1 px-2 py-0.5 rounded-lg bg-gray-200 text-gray-700 text-[11px] font-bold cursor-pointer"
+                          >
+                            {lang === "rw" ? "Ejo" : "Yesterday"}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {/* Key metrics */}
                     <div className="grid grid-cols-2 gap-3">
                       {[
-                        { label: (d as any).newCheckIns || "New Check-ins", value: todayBookings.length, icon: ArrowUpRight, color: "text-emerald-600", bg: "bg-emerald-50" },
-                        { label: (d as any).checkOutsToday || "Check-outs Today", value: todayCheckouts.length, icon: ArrowDownRight, color: "text-red-500", bg: "bg-red-50" },
-                        { label: (d as any).conferences || "Conferences", value: todayConferences.length, icon: ConciergeBell, color: "text-purple-600", bg: "bg-purple-50" },
-                        { label: (d as any).revenueToday || "Revenue Today", value: `RWF ${todayRevenue.toLocaleString()}`, icon: DollarSign, color: "text-gold", bg: "bg-amber-50" },
+                        { label: (d as any).newCheckIns || "New Check-ins", value: dayBookings.length, icon: ArrowUpRight, color: "text-emerald-600", bg: "bg-emerald-50" },
+                        { label: (d as any).checkOutsToday || "Check-outs", value: dayCheckouts.length, icon: ArrowDownRight, color: "text-red-500", bg: "bg-red-50" },
+                        { label: (d as any).conferences || "Conferences", value: dayConferences.length, icon: ConciergeBell, color: "text-purple-600", bg: "bg-purple-50" },
+                        { label: drawerDate === today ? ((d as any).revenueToday || "Revenue Today") : (lang === "rw" ? "Inyungu y'Uwo Munsi" : "Day Revenue"), value: `RWF ${dayRevenue.toLocaleString()}`, icon: DollarSign, color: "text-gold", bg: "bg-amber-50" },
                       ].map((m, i) => (
                         <div key={i} className="bg-white border border-gray-100 rounded-2xl p-4 shadow-sm">
                           <div className={`w-8 h-8 rounded-xl ${m.bg} flex items-center justify-center mb-2`}>

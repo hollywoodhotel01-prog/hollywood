@@ -2,26 +2,34 @@
 
 import React, { useState } from "react";
 import { motion } from "framer-motion";
-import { Printer, TrendingUp, CalendarDays, Calendar as CalendarIcon, Briefcase, Download } from "lucide-react";
+import { Printer, TrendingUp, CalendarDays, Download } from "lucide-react";
 import { useHotel } from "@/context/HotelContext";
 import { useFinance } from "@/context/FinanceContext";
 import { useLanguage } from "@/context/LanguageContext";
-import { isThisWeek, isThisMonth, parseISO } from "date-fns";
 import { authFetch } from "@/lib/authFetch";
 import { getSaunaCollectedAmount } from "@/lib/financeCalculations";
+import {
+  ReportPeriod,
+  getDateRangeForPeriod,
+  getTodayIso,
+  isDateInPeriod,
+} from "@/lib/dateFilters";
+import ReportDateFilterBar from "@/components/ReportDateFilterBar";
 
 export default function ReportsDashboardPage() {
   const { bookings, conferenceBookings, dailySalesHistory, expenses, otherRevenues, saunaBookings, customerAdvances } = useHotel();
   const { receipts } = useFinance();
-  const { dict } = useLanguage();
+  const { lang, dict } = useLanguage();
   
   const d = {
     ...dict.dashboard,
     ...(dict as any).reports
   };
 
-  const [timeframe, setTimeframe] = useState<"week" | "month" | "all">("month");
+  const [period, setPeriod] = useState<ReportPeriod>("today");
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIso());
   const [isDownloading, setIsDownloading] = useState(false);
+  const activeRange = getDateRangeForPeriod(period, selectedDate, lang);
 
   const handleDownload = async () => {
     setIsDownloading(true);
@@ -45,18 +53,7 @@ export default function ReportsDashboardPage() {
     }
   };
 
-  const isDateMatch = (dateStr: string) => {
-    if (!dateStr) return false;
-    if (timeframe === "all") return true;
-    try {
-      const date = parseISO(dateStr);
-      if (timeframe === "week") return isThisWeek(date, { weekStartsOn: 1 });
-      if (timeframe === "month") return isThisMonth(date);
-    } catch {
-      return false;
-    }
-    return false;
-  };
+  const isDateMatch = (dateStr: string) => isDateInPeriod(dateStr, period, selectedDate);
 
   // Bookings already paid via an official invoice receipt (prevent double-counting)
   const invoicedBookingIds = new Set(
@@ -114,49 +111,43 @@ export default function ReportsDashboardPage() {
   return (
     <div className="print-container">
       {/* Header */}
-      <div className="mb-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div className="mb-10 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
         <div>
           <h1 className="text-4xl font-heading font-black text-black mb-2 flex items-center gap-3">
             <TrendingUp className="text-gold" size={36} /> {d.pageTitle}
           </h1>
           <p className="text-gray-600 font-medium text-lg">{d.pageSubtitle}</p>
+          <div className="mt-3 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-xs">
+            <CalendarDays size={13} className="text-amber-600" />
+            <span className="font-bold text-amber-900">{activeRange.label}</span>
+            <span className="text-amber-700/80 font-medium">({activeRange.shortRange})</span>
+          </div>
         </div>
-        <div className="flex items-center gap-3 no-print">
-          {/* Timeframe Toggle */}
-          <div className="flex bg-gray-100 p-1 rounded-xl">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 no-print">
+          {/* Period & Past-Day Filter */}
+          <ReportDateFilterBar
+            period={period}
+            onPeriodChange={setPeriod}
+            selectedDate={selectedDate}
+            onDateChange={setSelectedDate}
+            lang={lang}
+          />
+          <div className="flex items-center gap-2">
             <button 
-              onClick={() => setTimeframe("week")}
-              className={`px-4 py-2 rounded-lg font-bold text-sm flex items-center gap-2 transition-all ${timeframe === "week" ? "bg-white text-black shadow-sm" : "text-gray-500 hover:text-black"}`}
+              onClick={() => window.print()} 
+              className="flex items-center gap-2 bg-gray-100 text-black px-4 py-3 rounded-xl font-bold hover:bg-gray-200 transition-colors"
             >
-              <CalendarDays size={16} /> {d.thisWeek}
+              <Printer size={18} /> {d.printReport}
             </button>
             <button 
-              onClick={() => setTimeframe("month")}
-              className={`px-4 py-2 rounded-lg font-bold text-sm flex items-center gap-2 transition-all ${timeframe === "month" ? "bg-white text-black shadow-sm" : "text-gray-500 hover:text-black"}`}
+              onClick={handleDownload}
+              disabled={isDownloading}
+              className="flex items-center gap-2 bg-black text-white px-5 py-3 rounded-xl font-bold hover:bg-gold hover:text-black transition-colors disabled:opacity-50"
             >
-              <CalendarIcon size={16} /> {d.thisMonth}
-            </button>
-            <button 
-              onClick={() => setTimeframe("all")}
-              className={`px-4 py-2 rounded-lg font-bold text-sm flex items-center gap-2 transition-all ${timeframe === "all" ? "bg-white text-black shadow-sm" : "text-gray-500 hover:text-black"}`}
-            >
-              <Briefcase size={16} /> All Time
+              <Download size={18} className={isDownloading ? "animate-bounce" : ""} /> 
+              {isDownloading ? "Downloading..." : "Download CSV Report"}
             </button>
           </div>
-          <button 
-            onClick={() => window.print()} 
-            className="flex items-center gap-2 bg-gray-100 text-black px-4 py-3 rounded-xl font-bold hover:bg-gray-200 transition-colors"
-          >
-            <Printer size={18} /> {d.printReport}
-          </button>
-          <button 
-            onClick={handleDownload}
-            disabled={isDownloading}
-            className="flex items-center gap-2 bg-black text-white px-5 py-3 rounded-xl font-bold hover:bg-gold hover:text-black transition-colors disabled:opacity-50"
-          >
-            <Download size={18} className={isDownloading ? "animate-bounce" : ""} /> 
-            {isDownloading ? "Downloading..." : "Download CSV Report"}
-          </button>
         </div>
       </div>
 

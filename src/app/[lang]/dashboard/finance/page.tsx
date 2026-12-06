@@ -12,12 +12,16 @@ import {
   Calendar as CalendarIcon, 
   Wallet, 
   ArrowRightLeft, 
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
   X 
 } from "lucide-react";
 import { useHotel } from "@/context/HotelContext";
 import { useFinance } from "@/context/FinanceContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { getSaunaCollectedAmount, getSaunaEarnedAmount } from "@/lib/financeCalculations";
+import { formatReadableDate, getTodayIso, shiftIsoDate } from "@/lib/dateFilters";
 import { CustomerAdvance } from "@/types/finance";
 
 export default function DailyFinanceDashboard() {
@@ -52,7 +56,8 @@ export default function DailyFinanceDashboard() {
   const [revDesc, setRevDesc] = useState("");
   const [revAmount, setRevAmount] = useState("");
 
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split("T")[0]);
+  const todayIso = getTodayIso();
+  const [selectedDate, setSelectedDate] = useState(() => getTodayIso());
 
   // Modals for Advances
   const [showAddAdvanceModal, setShowAddAdvanceModal] = useState(false);
@@ -246,18 +251,66 @@ export default function DailyFinanceDashboard() {
         <div>
           <h1 className="text-4xl font-heading font-black text-black mb-2">{d.pageTitle || "Daily Finance Powerhouse"}</h1>
           <p className="text-gray-600 font-medium text-lg">Reconcile daily cash in hand, earned consumption, and customer advance deposits.</p>
+          <p className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900">
+            <CalendarIcon size={13} className="text-amber-600" />
+            {selectedDate === todayIso
+              ? `${lang === "rw" ? "Uyu Munsi" : "Today"} · ${formatReadableDate(selectedDate, lang)}`
+              : formatReadableDate(selectedDate, lang)}
+          </p>
         </div>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 bg-white border-2 border-gray-100 p-2 rounded-2xl shadow-sm">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5 bg-white border-2 border-gray-100 p-1.5 rounded-2xl shadow-sm">
+            <button
+              type="button"
+              onClick={() => setSelectedDate(shiftIsoDate(selectedDate, -1))}
+              aria-label="Previous day"
+              title="Previous day"
+              className="p-2 rounded-xl text-gray-600 hover:text-black hover:bg-gray-100 transition-colors cursor-pointer"
+            >
+              <ChevronLeft size={16} />
+            </button>
             <div className="bg-gold/20 p-2 rounded-xl text-gold">
-              <CalendarIcon size={20} />
+              <CalendarIcon size={18} />
             </div>
             <input 
               type="date" 
-              value={selectedDate} 
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="font-bold text-black bg-transparent border-none focus:ring-0 cursor-pointer"
+              value={selectedDate}
+              max={todayIso}
+              onChange={(e) => {
+                if (e.target.value) setSelectedDate(e.target.value);
+              }}
+              className="font-bold text-black bg-transparent border-none focus:ring-0 cursor-pointer text-sm"
             />
+            <button
+              type="button"
+              disabled={selectedDate >= todayIso}
+              onClick={() => {
+                const next = shiftIsoDate(selectedDate, 1);
+                setSelectedDate(next > todayIso ? todayIso : next);
+              }}
+              aria-label="Next day"
+              title="Next day"
+              className="p-2 rounded-xl text-gray-600 hover:text-black hover:bg-gray-100 transition-colors disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+            >
+              <ChevronRight size={16} />
+            </button>
+            {selectedDate !== todayIso ? (
+              <button
+                type="button"
+                onClick={() => setSelectedDate(todayIso)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-black transition-colors cursor-pointer"
+              >
+                <RotateCcw size={12} /> {lang === "rw" ? "Uyu Munsi" : "Today"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSelectedDate(shiftIsoDate(todayIso, -1))}
+                className="px-2.5 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold transition-colors cursor-pointer"
+              >
+                {lang === "rw" ? "Ejo" : "Yesterday"}
+              </button>
+            )}
           </div>
 
           <button

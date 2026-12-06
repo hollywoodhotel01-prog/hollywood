@@ -3,10 +3,17 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { BedDouble, ClipboardList, Printer, TrendingUp, Flame, Wallet } from "lucide-react";
+import { BedDouble, ClipboardList, Printer, TrendingUp, Flame, Wallet, CalendarDays } from "lucide-react";
 import { useHotel } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { getSaunaCollectedAmount, isActiveSaunaSession } from "@/lib/financeCalculations";
+import {
+  ReportPeriod,
+  getDateRangeForPeriod,
+  getTodayIso,
+  isDateInPeriod,
+} from "@/lib/dateFilters";
+import ReportDateFilterBar from "@/components/ReportDateFilterBar";
 
 function RevenueBar({ label, value, total, color }: { label: string; value: number; total: number; color: string }) {
   const pct = total > 0 ? Math.round((value / total) * 100) : 0;
@@ -29,21 +36,11 @@ function RevenueBar({ label, value, total, color }: { label: string; value: numb
 export default function AccountantDashboardPage() {
   const { bookings, conferenceBookings, dailySalesReport, dailySalesHistory, saunaBookings, customerAdvances } = useHotel();
   const { lang } = useLanguage();
-  const [dateFilter, setDateFilter] = useState("all");
-  
-  const isDateMatch = (dateStr: string) => {
-    if (!dateStr) return false;
-    if (dateFilter === "all") return true;
-    const date = new Date(dateStr);
-    const today = new Date();
-    if (dateFilter === "today") {
-      return date.toDateString() === today.toDateString();
-    }
-    if (dateFilter === "this_month") {
-      return date.getMonth() === today.getMonth() && date.getFullYear() === today.getFullYear();
-    }
-    return true;
-  };
+  const [period, setPeriod] = useState<ReportPeriod>("today");
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIso());
+  const activeRange = getDateRangeForPeriod(period, selectedDate, lang);
+
+  const isDateMatch = (dateStr: string) => isDateInPeriod(dateStr, period, selectedDate);
 
   // Valid bookings (Confirmed or Paid)
   const filteredBookings = bookings.filter(b => b.status !== "Cancelled" && isDateMatch(b.advanceDate || b.checkIn));
@@ -83,21 +80,24 @@ export default function AccountantDashboardPage() {
   return (
     <div className="print-container">
       {/* Header */}
-      <div className="mb-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div className="mb-10 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
         <div>
           <h1 className="text-4xl font-heading font-black text-black mb-2">Operational Revenue &amp; Advances</h1>
           <p className="text-gray-600 font-medium text-lg">Real-time accounting breakdown of collections, customer deposits, and operational consumption.</p>
+          <div className="mt-3 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-xs">
+            <CalendarDays size={13} className="text-amber-600" />
+            <span className="font-bold text-amber-900">{activeRange.label}</span>
+            <span className="text-amber-700/80 font-medium">({activeRange.shortRange})</span>
+          </div>
         </div>
-        <div className="flex items-center gap-3 no-print">
-          <select 
-            value={dateFilter} 
-            onChange={(e) => setDateFilter(e.target.value)}
-            className="p-3 bg-white border-2 border-gray-100 rounded-xl font-bold text-black focus:outline-none focus:border-gold"
-          >
-            <option value="all">All Time</option>
-            <option value="this_month">This Month</option>
-            <option value="today">Today</option>
-          </select>
+        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 no-print">
+          <ReportDateFilterBar
+            period={period}
+            onPeriodChange={setPeriod}
+            selectedDate={selectedDate}
+            onDateChange={setSelectedDate}
+            lang={lang}
+          />
           <button 
             onClick={() => window.print()} 
             className="flex items-center gap-2 bg-black text-white px-5 py-3 rounded-xl font-bold hover:bg-gold hover:text-black transition-colors cursor-pointer"

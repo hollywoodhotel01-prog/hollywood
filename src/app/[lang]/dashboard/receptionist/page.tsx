@@ -2,11 +2,18 @@
 
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { BedDouble, CheckCircle, Clock, AlertCircle, Users, Calendar, LogOut, ClipboardList, X, BarChart3, TrendingUp, DollarSign, Flame, Sparkles, Plus, Edit2, Check } from "lucide-react";
+import { BedDouble, CheckCircle, Clock, AlertCircle, Users, Calendar, CalendarDays, LogOut, ClipboardList, X, BarChart3, TrendingUp, DollarSign, Flame, Sparkles, Plus, Edit2, Check } from "lucide-react";
 import { useHotel, SaunaBooking, DEFAULT_SAUNA_PRICE, Booking, ConferenceBooking } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { ROOM_CATEGORIES, getCategoryPriceStatus, roomMatchesCategory } from "@/lib/roomCategories";
 import { getSaunaEarnedAmount, isActiveSaunaSession } from "@/lib/financeCalculations";
+import {
+  ReportPeriod,
+  getDateRangeForPeriod,
+  getTodayIso,
+  isDateInPeriod,
+} from "@/lib/dateFilters";
+import ReportDateFilterBar from "@/components/ReportDateFilterBar";
 
 const statusColor: Record<string, string> = {
   Available: "bg-green-50 text-green-700 border-green-200",
@@ -44,10 +51,12 @@ export default function ReceptionistDashboardPage() {
     updateRoomStatus,
     dailySalesHistory,
   } = useHotel();
-  const { dict } = useLanguage();
+  const { lang, dict } = useLanguage();
   const d = dict.dashboard as any;
 
   const [activeTab, setActiveTab] = useState<"frontdesk" | "sauna" | "reports">("frontdesk");
+  const [reportPeriod, setReportPeriod] = useState<ReportPeriod>("today");
+  const [reportDate, setReportDate] = useState<string>(() => getTodayIso());
   const [form, setForm] = useState({ fullName: "", idNumber: "", phone: "", nationality: "", roomAssigned: "", guestCount: "1", checkIn: "", checkOut: "", discount: "0", customRate: "", amountPaid: "", paymentMethod: "Cash" });
   const [linkedBookingId, setLinkedBookingId] = useState<string>("");
   const [formStatus, setFormStatus] = useState<"idle" | "submitting" | "success">("idle");
@@ -1294,15 +1303,106 @@ export default function ReceptionistDashboardPage() {
 
       {activeTab === "reports" && (
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-10 print-container">
+          {/* Today-Default Period Snapshot & Past-Day Navigator */}
+          {(() => {
+            const pRange = getDateRangeForPeriod(reportPeriod, reportDate, lang);
+            const pBookings = bookings.filter(
+              (b) =>
+                b.status !== "Cancelled" &&
+                b.status !== "Pending" &&
+                (isDateInPeriod(b.checkIn, reportPeriod, reportDate) ||
+                  isDateInPeriod(b.advanceDate, reportPeriod, reportDate))
+            );
+            const pEvents = conferenceBookings.filter(
+              (c) => c.status === "Confirmed" && isDateInPeriod(c.date, reportPeriod, reportDate)
+            );
+            const pSauna = saunaBookings.filter(
+              (s) => isActiveSaunaSession(s.status) && isDateInPeriod(s.date, reportPeriod, reportDate)
+            );
+            const pPos = (dailySalesHistory || []).filter((h) =>
+              isDateInPeriod(h.date, reportPeriod, reportDate)
+            );
+
+            const roomAmt = pBookings.reduce((s, b) => s + (b.amount || 0), 0);
+            const eventsAmt = pEvents.reduce((s, c) => s + ((c as any).amount || 0), 0);
+            const saunaAmt = pSauna.reduce((s, b) => s + getSaunaEarnedAmount(b), 0);
+            const posAmt = pPos.reduce((s, h) => s + (h.totalSales || 0), 0);
+            const totalAmt = roomAmt + eventsAmt + saunaAmt + posAmt;
+            const guestsTotal =
+              pBookings.length +
+              pEvents.reduce((s, c) => s + (c.guests || 0), 0) +
+              pSauna.reduce((s, b) => s + (b.guests || 1), 0);
+
+            return (
+              <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-[0_20px_50px_rgba(0,0,0,0.05)] overflow-hidden">
+                <div className="p-6 md:p-8 border-b-2 border-gray-100 bg-gray-50/50 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-3">
+                      <CalendarDays size={24} className="text-gold" />
+                      <h2 className="text-2xl font-black text-black">
+                        {lang === "rw" ? "Raporo y'Igihe & Imikorere" : "Reception Period Performance"}
+                      </h2>
+                    </div>
+                    <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-xs">
+                      <span className="font-bold text-amber-900">{pRange.label}</span>
+                      <span className="text-amber-700/80 font-medium">({pRange.shortRange})</span>
+                    </div>
+                  </div>
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 print:hidden">
+                    <ReportDateFilterBar
+                      period={reportPeriod}
+                      onPeriodChange={setReportPeriod}
+                      selectedDate={reportDate}
+                      onDateChange={setReportDate}
+                      lang={lang}
+                      align="right"
+                    />
+                    <button
+                      onClick={() => window.print()}
+                      className="bg-gold text-black px-4 py-2.5 rounded-xl font-bold flex items-center gap-2 hover:bg-yellow-500 transition-colors cursor-pointer"
+                    >
+                      <ClipboardList size={18} /> Download PDF
+                    </button>
+                  </div>
+                </div>
+                <div className="p-6 md:p-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+                  <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
+                    <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">{d.totalGuests}</p>
+                    <p className="text-2xl font-black text-black mt-1">{guestsTotal}</p>
+                  </div>
+                  <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
+                    <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">{d.roomBookings}</p>
+                    <p className="text-2xl font-black text-black mt-1">{pBookings.length}</p>
+                  </div>
+                  <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
+                    <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">{d.eventsHosted}</p>
+                    <p className="text-2xl font-black text-black mt-1">{pEvents.length}</p>
+                  </div>
+                  <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
+                    <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Sauna Sessions</p>
+                    <p className="text-xl font-black text-black mt-1">
+                      {pSauna.length} <span className="text-xs font-bold text-amber-700 block">RWF {saunaAmt.toLocaleString()}</span>
+                    </p>
+                  </div>
+                  <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
+                    <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">POS Sales</p>
+                    <p className="text-xl font-black text-black mt-1">RWF {posAmt.toLocaleString()}</p>
+                  </div>
+                  <div className="bg-emerald-50 border border-emerald-100 rounded-2xl p-4">
+                    <p className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider">{d.revenue}</p>
+                    <p className="text-xl font-black text-emerald-700 mt-1">RWF {totalAmt.toLocaleString()}</p>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-[0_20px_50px_rgba(0,0,0,0.05)] overflow-hidden">
             <div className="p-6 md:p-8 border-b-2 border-gray-100 bg-gray-50/50 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <BarChart3 size={24} className="text-gold" />
                 <h2 className="text-2xl font-black text-black">{d.monthlyPerformance}</h2>
               </div>
-              <button onClick={() => window.print()} className="print:hidden bg-gold text-black px-4 py-2 rounded-xl font-bold flex items-center gap-2 hover:bg-yellow-500 transition-colors">
-                <ClipboardList size={18} /> Download PDF
-              </button>
             </div>
             <div className="p-6 md:p-8">
               {generatedReports.length === 0 ? (
