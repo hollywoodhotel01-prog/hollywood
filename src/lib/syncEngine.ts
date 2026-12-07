@@ -39,6 +39,7 @@ class SyncEngine {
   private refreshCallbacks: Set<RefreshCallback> = new Set();
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private consecutiveFailures: number = 0;
+  private drainRequested: boolean = false;
 
   constructor() {
     if (typeof window !== "undefined") {
@@ -160,6 +161,18 @@ class SyncEngine {
         this.isOnline = true;
         this.notify();
         await this.processSyncQueue();
+      } else if (!this.isSyncing && this.pendingCount > 0) {
+        const queue = await getPendingSyncQueue().catch(() => []);
+        const hasRetryable = queue.some(
+          (item) =>
+            item.status === "pending" ||
+            (item.status === "failed" &&
+              item.retries < 5 &&
+              !(item.lastError || "").includes("Authentication required"))
+        );
+        if (hasRetryable) {
+          await this.processSyncQueue();
+        }
       }
       return true;
     }
@@ -191,13 +204,44 @@ class SyncEngine {
 
     await this.updatePendingCount();
 
-    // If online, immediately try to sync
-    if (this.isOnline && !this.isSyncing) {
-      // Fire-and-forget sync in background
-      this.processSyncQueue().catch(console.error);
+    // If online, immediately try to sync (or signal active pass to re-drain)
+    if (this.isOnline) {
+      if (!this.isSyncing) {
+        this.processSyncQueue().catch(console.error);
+      } else {
+        this.drainRequested = true;
+      }
     }
 
     return item;
+  }
+
+  public async forceSync(): Promise<{ synced: number; failed: number }> {
+    const reachable = await this.pingConnectivity();
+    if (reachable) {
+      this.consecutiveFailures = 0;
+      this.isOnline = true;
+    } else {
+      this.isOnline = false;
+    }
+    this.notify();
+
+    if (!reachable) {
+      await this.updatePendingCount();
+      return { synced: 0, failed: 0 };
+    }
+
+    return this.processSyncQueue();
+  }
+
+  public async clearFailedItems(): Promise<void> {
+    const queue = await getPendingSyncQueue().catch(() => []);
+    for (const item of queue) {
+      if (item.status === "failed") {
+        await removeSyncQueueItem(item.id);
+      }
+    }
+    await this.updatePendingCount();
   }
 
   public async discardQueueItem(id: string): Promise<void> {
@@ -209,7 +253,10 @@ class SyncEngine {
    * Drain the synchronization queue in chronological order (FIFO).
    */
   public async processSyncQueue(): Promise<{ synced: number; failed: number }> {
-    if (this.isSyncing) return { synced: 0, failed: 0 };
+    if (this.isSyncing) {
+      this.drainRequested = true;
+      return { synced: 0, failed: 0 };
+    }
     if (!this.isOnline) {
       await this.updatePendingCount();
       return { synced: 0, failed: 0 };
@@ -221,74 +268,94 @@ class SyncEngine {
 
     let synced = 0;
     let failed = 0;
+    const attemptedInThisRun = new Set<string>();
 
     try {
-      const queue = await getPendingSyncQueue();
-      if (queue.length === 0) {
-        this.isSyncing = false;
-        this.notify();
-        return { synced: 0, failed: 0 };
-      }
+      while (true) {
+        this.drainRequested = false;
+        const queue = await getPendingSyncQueue();
+        const toProcess = queue.filter((item) => !attemptedInThisRun.has(item.id));
+        if (toProcess.length === 0) {
+          break;
+        }
 
-      for (const item of queue) {
-        await updateSyncQueueItem(item.id, { status: "syncing" });
-        this.notify();
+        let networkLost = false;
+        for (const item of toProcess) {
+          attemptedInThisRun.add(item.id);
+          await updateSyncQueueItem(item.id, { status: "syncing" });
+          this.notify();
 
-        try {
-          const fetchOptions: RequestInit = {
-            method: item.method,
-            headers: {
-              "Content-Type": "application/json",
-            },
-          };
+          try {
+            const fetchOptions: RequestInit = {
+              method: item.method,
+              headers: {
+                "Content-Type": "application/json",
+              },
+            };
 
-          if (item.method !== "DELETE" && item.payload) {
-            fetchOptions.body = JSON.stringify(item.payload);
-          } else if (item.method === "DELETE" && item.payload && Object.keys(item.payload).length > 0) {
-            fetchOptions.body = JSON.stringify(item.payload);
-          }
+            if (item.method !== "DELETE" && item.payload) {
+              fetchOptions.body = JSON.stringify(item.payload);
+            } else if (item.method === "DELETE" && item.payload && Object.keys(item.payload).length > 0) {
+              fetchOptions.body = JSON.stringify(item.payload);
+            }
 
-          const res = await authFetch(item.endpoint, fetchOptions);
+            const res = await authFetch(item.endpoint, fetchOptions);
 
-          if (res.ok || res.status === 200 || res.status === 201) {
-            // Successfully synchronized! Remove from queue
-            await removeSyncQueueItem(item.id);
-            synced++;
-          } else if (res.status === 401 || res.status === 403) {
-            // Auth error: keep in queue until user re-authenticates
-            const errBody = await res.json().catch(() => null);
-            const detail = errBody?.error ? `: ${errBody.error}` : "";
-            throw new Error(`Authentication required (HTTP ${res.status})${detail}`);
-          } else if (res.status === 400 || res.status === 404 || res.status === 409) {
-            // Non-recoverable client error or conflict, remove so queue is not permanently stuck, but surface error
-            console.warn(`Sync item ${item.id} received status ${res.status}. Removing from queue.`);
-            this.lastError = `Sync rejected (${res.status}) for ${item.endpoint}`;
-            await removeSyncQueueItem(item.id);
+            if (res.ok || res.status === 200 || res.status === 201) {
+              // Successfully synchronized! Remove from queue
+              await removeSyncQueueItem(item.id);
+              synced++;
+            } else if (res.status === 401 || res.status === 403) {
+              // Auth error: keep in queue until user re-authenticates
+              const errBody = await res.json().catch(() => null);
+              const detail = errBody?.error ? `: ${errBody.error}` : "";
+              throw new Error(`Authentication required (HTTP ${res.status})${detail}`);
+            } else if (res.status === 400 || res.status === 404 || res.status === 409) {
+              // Non-recoverable client error or conflict, remove so queue is not permanently stuck, but surface error
+              const errBody = await res.json().catch(() => null);
+              const detail = errBody?.error ? `: ${errBody.error}` : "";
+              console.warn(`Sync item ${item.id} received status ${res.status}${detail}. Removing from queue.`);
+              this.lastError = `Sync rejected (${res.status}) for ${item.endpoint}${detail}`;
+              await removeSyncQueueItem(item.id);
+              failed++;
+            } else {
+              // Server error 5xx: keep in queue for next retry
+              const errBody = await res.json().catch(() => null);
+              const detail = errBody?.error ? `: ${errBody.error}` : "";
+              throw new Error(`Server returned HTTP ${res.status}${detail}`);
+            }
+          } catch (itemErr: unknown) {
             failed++;
-          } else {
-            // Server error 5xx: keep in queue for next retry
-            const errBody = await res.json().catch(() => null);
-            const detail = errBody?.error ? `: ${errBody.error}` : "";
-            throw new Error(`Server returned HTTP ${res.status}${detail}`);
-          }
-        } catch (itemErr: unknown) {
-          failed++;
-          const errorMessage =
-            itemErr instanceof Error ? itemErr.message : "Network request failed";
-          await updateSyncQueueItem(item.id, {
-            status: "failed",
-            retries: item.retries + 1,
-            lastError: errorMessage,
-          });
+            const errorMessage =
+              itemErr instanceof Error ? itemErr.message : "Network request failed";
+            await updateSyncQueueItem(item.id, {
+              status: "failed",
+              retries: item.retries + 1,
+              lastError: errorMessage,
+            });
 
-          // If network failed completely, stop processing further items for now
-          if (
-            errorMessage.includes("Failed to fetch") ||
-            errorMessage.includes("NetworkError") ||
-            errorMessage.includes("abort")
-          ) {
-            this.isOnline = false;
-            this.lastError = "Connection lost during synchronization.";
+            // If network failed completely, stop processing further items for now
+            if (
+              errorMessage.includes("Failed to fetch") ||
+              errorMessage.includes("NetworkError") ||
+              errorMessage.includes("abort")
+            ) {
+              this.isOnline = false;
+              this.lastError = "Connection lost during synchronization.";
+              networkLost = true;
+              break;
+            }
+          }
+        }
+
+        if (networkLost || !this.isOnline) {
+          break;
+        }
+
+        if (!this.drainRequested) {
+          const latestQueue = await getPendingSyncQueue();
+          const hasMoreUnattempted = latestQueue.some((item) => !attemptedInThisRun.has(item.id));
+          if (!hasMoreUnattempted) {
             break;
           }
         }
@@ -308,6 +375,7 @@ class SyncEngine {
       this.lastError = err instanceof Error ? err.message : "Sync error";
     } finally {
       this.isSyncing = false;
+      this.drainRequested = false;
       await this.updatePendingCount();
       this.notify();
     }

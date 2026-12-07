@@ -339,12 +339,14 @@ export async function updateSyncQueueItem(
     const getReq = store.get(id);
 
     return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
       getReq.onsuccess = () => {
         const item = getReq.result as SyncQueueItem;
         if (item) {
           store.put({ ...item, ...updates });
         }
-        resolve();
       };
       getReq.onerror = () => reject(getReq.error);
     });

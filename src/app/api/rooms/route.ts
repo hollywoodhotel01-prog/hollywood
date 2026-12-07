@@ -8,6 +8,8 @@ import {
 } from '@/lib/googleSheets';
 import { requireStaff } from '@/lib/apiAuth';
 
+export const dynamic = 'force-dynamic';
+
 export async function GET() {
   try {
     const sheet = await getSheet('Rooms');
@@ -20,7 +22,10 @@ export async function GET() {
       housekeeper: row.get('Housekeeper'),
       price: parseFloat(row.get('Price') || '0') || 0,
     }));
-    return NextResponse.json({ success: true, rooms });
+    return NextResponse.json(
+      { success: true, rooms },
+      { headers: { 'Cache-Control': 'no-store, max-age=0' } }
+    );
   } catch (e: any) {
     return NextResponse.json({ success: false, error: e.message }, { status: 500 });
   }

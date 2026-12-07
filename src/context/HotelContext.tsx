@@ -18,6 +18,7 @@ import {
   deleteItemFromStore,
   setMetadata,
   getMetadata,
+  getPendingSyncQueue,
 } from "@/lib/offlineDb";
 import { syncEngine } from "@/lib/syncEngine";
 import { findCategoryExact, roomMatchesCategory, getCategoryPriceStatus } from "@/lib/roomCategories";
@@ -445,11 +446,19 @@ export function HotelProvider({ children }: { children: ReactNode }) {
 
   // Load baseline public rooms catalog
   useEffect(() => {
-    fetch("/api/rooms")
-      .then((res) => res.json())
-      .then((data) => {
+    fetch("/api/rooms", { cache: "no-store" })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then(async (data) => {
         if (data.success && Array.isArray(data.rooms)) {
-          const valid = data.rooms.filter((r: any) => r.id);
+          const pending = await getPendingSyncQueue().catch(() => []);
+          const hasPendingRooms = pending.some((item) => item.endpoint.startsWith("/api/rooms"));
+          if (hasPendingRooms) {
+            return;
+          }
+          const valid = data.rooms.filter((r: RoomRecord) => r.id);
           setRoomsData(valid);
           replaceStoreData(STORES.ROOMS, valid).catch(console.error);
         }
@@ -521,32 +530,36 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         safeJson(advancesRes),
       ]);
 
-      if (roomsJson.success && Array.isArray(roomsJson.rooms)) {
+      const pendingQueue = await getPendingSyncQueue().catch(() => []);
+      const hasPendingFor = (prefix: string) =>
+        pendingQueue.some((item) => item.endpoint.startsWith(prefix));
+
+      if (!hasPendingFor("/api/rooms") && roomsJson.success && Array.isArray(roomsJson.rooms)) {
         const valid = ensureUniqueIds<RoomRecord>(roomsJson.rooms);
         setRoomsData(valid);
         replaceStoreData(STORES.ROOMS, valid).catch(console.error);
       }
-      if (bookingsJson.success && Array.isArray(bookingsJson.bookings)) {
+      if (!hasPendingFor("/api/bookings") && bookingsJson.success && Array.isArray(bookingsJson.bookings)) {
         const valid = ensureUniqueIds<Booking>(bookingsJson.bookings);
         setBookings(valid);
         replaceStoreData(STORES.BOOKINGS, valid).catch(console.error);
       }
-      if (guestsJson.success && Array.isArray(guestsJson.guests)) {
+      if (!hasPendingFor("/api/guests") && guestsJson.success && Array.isArray(guestsJson.guests)) {
         const valid = ensureUniqueIds<InHouseGuest>(guestsJson.guests);
         setInHouseGuests(valid);
         replaceStoreData(STORES.GUESTS, valid).catch(console.error);
       }
-      if (eventsJson.success && Array.isArray(eventsJson.events)) {
+      if (!hasPendingFor("/api/events") && eventsJson.success && Array.isArray(eventsJson.events)) {
         const valid = ensureUniqueIds<ConferenceBooking>(eventsJson.events);
         setConferenceBookings(valid);
         replaceStoreData(STORES.EVENTS, valid).catch(console.error);
       }
-      if (expensesJson.success && Array.isArray(expensesJson.expenses)) {
+      if (!hasPendingFor("/api/expenses") && expensesJson.success && Array.isArray(expensesJson.expenses)) {
         const valid = ensureUniqueIds<Expense>(expensesJson.expenses);
         setExpenses(valid);
         replaceStoreData(STORES.EXPENSES, valid).catch(console.error);
       }
-      if (otherRevJson.success && Array.isArray(otherRevJson.otherRevenues)) {
+      if (!hasPendingFor("/api/otherRevenues") && otherRevJson.success && Array.isArray(otherRevJson.otherRevenues)) {
         const valid = ensureUniqueIds<OtherRevenue>(otherRevJson.otherRevenues);
         setOtherRevenues(valid);
         replaceStoreData(STORES.OTHER_REVENUES, valid).catch(console.error);
@@ -555,12 +568,12 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         setDailySalesHistory(historyJson.entries);
         replaceStoreData(STORES.SALES_HISTORY, historyJson.entries).catch(console.error);
       }
-      if (saunaJson.success && Array.isArray(saunaJson.bookings)) {
+      if (!hasPendingFor("/api/sauna") && saunaJson.success && Array.isArray(saunaJson.bookings)) {
         const valid = ensureUniqueIds<SaunaBooking>(saunaJson.bookings);
         setSaunaBookings(valid);
         replaceStoreData(STORES.SAUNA, valid).catch(console.error);
       }
-      if (advancesJson.success && Array.isArray(advancesJson.advances)) {
+      if (!hasPendingFor("/api/advances") && advancesJson.success && Array.isArray(advancesJson.advances)) {
         const valid = ensureUniqueIds<CustomerAdvance>(advancesJson.advances);
         setCustomerAdvances(valid);
         replaceStoreData(STORES.ADVANCES, valid).catch(console.error);
@@ -574,12 +587,23 @@ export function HotelProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Fetch when user is logged in and Firebase session is ready
+  // Drain pending outbox mutations first, then fetch latest data once user is ready
   useEffect(() => {
     if (currentUser && firebaseUser) {
-      queueMicrotask(() => {
-        void loadAllFromServer();
-      });
+      let cancelled = false;
+      (async () => {
+        try {
+          await syncEngine.processSyncQueue();
+        } catch {
+          // Non-fatal: loadAllFromServer will skip overwriting pending endpoints
+        }
+        if (!cancelled) {
+          await loadAllFromServer(true);
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
     }
   }, [currentUser, firebaseUser, loadAllFromServer]);
 

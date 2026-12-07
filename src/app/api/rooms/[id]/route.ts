@@ -48,6 +48,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
   try {
     const { id } = await params;
     const sheet = await getSheet('Rooms');
+    await loadSheetHeaderRow(sheet);
     const rows = await getSheetRows(sheet);
     const targetId = String(id).trim();
     const row = rows.find(

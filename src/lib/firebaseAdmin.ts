@@ -86,13 +86,20 @@ export function getAdminApp(): App {
   }
 
   try {
-    const serviceAccount = JSON.parse(serviceAccountKey);
+    const cleaned = serviceAccountKey
+      .trim()
+      .replace(/^(['"])([\s\S]*)\1$/, "$2");
+    const serviceAccount = JSON.parse(cleaned);
+    if (typeof serviceAccount.private_key === "string") {
+      serviceAccount.private_key = serviceAccount.private_key.replace(/\\n/g, "\n");
+    }
     adminApp = initializeApp({
       credential: cert(serviceAccount),
     });
     return adminApp;
-  } catch (error: any) {
-    console.error("Firebase Admin initialization error:", error.message);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error("Firebase Admin initialization error:", message);
     throw error;
   }
 }
@@ -115,8 +122,10 @@ export async function readUsersFile(): Promise<StaffUser[]> {
   } catch (err) {
     console.warn("Could not read users.json, falling back to defaults:", err);
   }
-  // If empty or missing, write defaults
-  await writeUsersFile(DEFAULT_USERS);
+  // If empty or missing, avoid writing to read-only filesystem on Vercel
+  if (!process.env.VERCEL) {
+    await writeUsersFile(DEFAULT_USERS);
+  }
   return DEFAULT_USERS;
 }
 

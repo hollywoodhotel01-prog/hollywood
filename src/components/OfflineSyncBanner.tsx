@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { 
@@ -24,13 +24,14 @@ export default function OfflineSyncBanner() {
   const [queueItems, setQueueItems] = useState<SyncQueueItem[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [showSyncSuccessToast, setShowSyncSuccessToast] = useState(false);
-  const [prevStatus, setPrevStatus] = useState(state.status);
+  const prevStatusRef = useRef(state.status);
+  const prevPendingRef = useRef(state.pendingCount);
 
   useEffect(() => {
     const unsubscribe = syncEngine.subscribe((newState) => {
       // If we just transitioned from syncing -> online with 0 pending items, show success toast
       if (
-        (prevStatus === "syncing" || newState.pendingCount < state.pendingCount) &&
+        (prevStatusRef.current === "syncing" || newState.pendingCount < prevPendingRef.current) &&
         newState.isOnline &&
         !newState.isSyncing &&
         newState.pendingCount === 0
@@ -38,23 +39,29 @@ export default function OfflineSyncBanner() {
         setShowSyncSuccessToast(true);
         setTimeout(() => setShowSyncSuccessToast(false), 4500);
       }
-      setPrevStatus(newState.status);
+      prevStatusRef.current = newState.status;
+      prevPendingRef.current = newState.pendingCount;
       setState(newState);
     });
 
     return unsubscribe;
-  }, [prevStatus, state.pendingCount]);
+  }, []);
 
-  // Load queue items when modal is opened or pending count changes
+  // Load queue items when modal is opened or sync state changes
   useEffect(() => {
     if (isModalOpen || state.pendingCount > 0) {
       getPendingSyncQueue().then(setQueueItems).catch(console.error);
     }
-  }, [isModalOpen, state.pendingCount]);
+  }, [isModalOpen, state]);
 
   const handleManualSync = async () => {
-    await syncEngine.checkConnectivity();
-    await syncEngine.processSyncQueue();
+    await syncEngine.forceSync();
+    const updated = await getPendingSyncQueue();
+    setQueueItems(updated);
+  };
+
+  const handleClearFailed = async () => {
+    await syncEngine.clearFailedItems();
     const updated = await getPendingSyncQueue();
     setQueueItems(updated);
   };
@@ -289,13 +296,24 @@ export default function OfflineSyncBanner() {
 
               {/* Outbox Queue Section */}
               <div className="space-y-3">
-                <div className="flex items-center justify-between text-xs font-bold text-zinc-300">
+                <div className="flex items-center justify-between text-xs font-bold text-zinc-300 gap-2">
                   <span>Pending Outbox Queue ({queueItems.length})</span>
-                  {state.lastSyncedAt && (
-                    <span className="text-[11px] font-normal text-zinc-500">
-                      Last sync: {formatTime(state.lastSyncedAt)}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-3">
+                    {queueItems.some((item) => item.status === "failed") && (
+                      <button
+                        type="button"
+                        onClick={handleClearFailed}
+                        className="text-[11px] font-semibold text-red-400 hover:text-red-300 underline underline-offset-2 cursor-pointer"
+                      >
+                        Clear Failed
+                      </button>
+                    )}
+                    {state.lastSyncedAt && (
+                      <span className="text-[11px] font-normal text-zinc-500">
+                        Last sync: {formatTime(state.lastSyncedAt)}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {queueItems.length === 0 ? (
