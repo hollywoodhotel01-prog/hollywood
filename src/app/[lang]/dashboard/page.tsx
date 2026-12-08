@@ -1,8 +1,16 @@
 "use client";
 
 import { useHotel } from "@/context/HotelContext";
+import { useFinance } from "@/context/FinanceContext";
 import { useLanguage } from "@/context/LanguageContext";
-import { getSaunaEarnedAmount, isActiveSaunaSession } from "@/lib/financeCalculations";
+import {
+  getBookingCollectedAmount,
+  getBookingUnpaidBalance,
+  getEventCollectedAmount,
+  getSaunaCollectedAmount,
+  getSaunaEarnedAmount,
+  isActiveSaunaSession,
+} from "@/lib/financeCalculations";
 import {
   ReportPeriod,
   extractIsoDate,
@@ -29,9 +37,10 @@ import { createPortal } from "react-dom";
 export default function AdminDashboardPage() {
   const {
     bookings, inHouseGuests, roomsData, conferenceBookings, currentUser,
-    expenses, otherRevenues, saunaBookings, dailySalesHistory,
+    expenses, otherRevenues, saunaBookings, dailySalesHistory, customerAdvances,
     staffUsers, createStaffUser, deleteStaffUser,
   } = useHotel();
+  const { receipts } = useFinance();
   const { lang, dict } = useLanguage();
   const d = dict.dashboard;
 
@@ -67,21 +76,55 @@ export default function AdminDashboardPage() {
   const [drawerDate, setDrawerDate] = useState<string>(() => getTodayIso());
   const activeRange = getDateRangeForPeriod(period, selectedDate, lang);
 
+  // Bookings already settled via an official invoice receipt (prevent double-counting)
+  const invoicedBookingIds = useMemo(
+    () => new Set(receipts.map((r) => r.order_id).filter((id): id is string => Boolean(id))),
+    [receipts]
+  );
+
+  // Check-ins / bookings scheduled in period (for booking count KPI)
   const filteredBookings = useMemo(() => {
+    return bookings.filter((b) => isDateInPeriod(b.checkIn, period, selectedDate));
+  }, [bookings, period, selectedDate]);
+
+  // Room bookings with actual collected cash in the period (date of payment/advance)
+  const collectedRoomBookings = useMemo(() => {
     return bookings.filter(
       (b) =>
-        isDateInPeriod(b.checkIn, period, selectedDate) ||
-        isDateInPeriod(b.advanceDate, period, selectedDate)
+        b.status !== "Cancelled" &&
+        !invoicedBookingIds.has(b.id) &&
+        getBookingCollectedAmount(b) > 0 &&
+        isDateInPeriod(b.advanceDate || b.checkIn, period, selectedDate)
     );
-  }, [bookings, period, selectedDate]);
+  }, [bookings, invoicedBookingIds, period, selectedDate]);
+
+  const filteredAdvances = useMemo(() => {
+    return (customerAdvances || []).filter(
+      (a) => (a.totalAmount || 0) > 0 && isDateInPeriod(a.depositDate, period, selectedDate)
+    );
+  }, [customerAdvances, period, selectedDate]);
+
+  const filteredReceipts = useMemo(() => {
+    return receipts.filter(
+      (r) => (r.amount_received || 0) > 0 && isDateInPeriod(r.payment_date, period, selectedDate)
+    );
+  }, [receipts, period, selectedDate]);
 
   const filteredConfBookings = useMemo(() => {
     return conferenceBookings.filter((b) => isDateInPeriod(b.date, period, selectedDate));
   }, [conferenceBookings, period, selectedDate]);
 
+  const filteredPaidEvents = useMemo(() => {
+    return filteredConfBookings.filter((c) => getEventCollectedAmount(c) > 0);
+  }, [filteredConfBookings]);
+
   const filteredSaunaBookings = useMemo(() => {
     return saunaBookings.filter((s) => isDateInPeriod(s.date, period, selectedDate));
   }, [saunaBookings, period, selectedDate]);
+
+  const filteredPaidSauna = useMemo(() => {
+    return filteredSaunaBookings.filter((s) => getSaunaCollectedAmount(s) > 0);
+  }, [filteredSaunaBookings]);
 
   const filteredExpenses = useMemo(() => {
     return expenses.filter((e) => isDateInPeriod(e.date, period, selectedDate));
@@ -95,37 +138,43 @@ export default function AdminDashboardPage() {
     return (dailySalesHistory || []).filter((h) => isDateInPeriod(h.date, period, selectedDate));
   }, [dailySalesHistory, period, selectedDate]);
 
-  // ── Monthly Financial Report ──────────────────────────────────────
+  // ── Monthly Financial Report (Collected Cash) ─────────────────────
   const monthlyReport = useMemo(() => {
     const reportMap: Record<string, number> = {};
-    bookings.forEach(b => {
-      if (b.status === "Confirmed" && b.checkIn) {
-        const month = b.checkIn.substring(0, 7);
-        reportMap[month] = (reportMap[month] || 0) + (b.amount || 0);
-      }
+    const addMonth = (dateStr: string | undefined | null, amt: number) => {
+      if (!amt || amt <= 0) return;
+      const iso = extractIsoDate(dateStr);
+      if (!iso) return;
+      const month = iso.substring(0, 7);
+      reportMap[month] = (reportMap[month] || 0) + amt;
+    };
+
+    bookings.forEach((b) => {
+      if (invoicedBookingIds.has(b.id)) return;
+      addMonth(b.advanceDate || b.checkIn, getBookingCollectedAmount(b));
     });
-    saunaBookings.forEach(s => {
-      if (isActiveSaunaSession(s.status) && s.date) {
-        const month = s.date.substring(0, 7);
-        reportMap[month] = (reportMap[month] || 0) + getSaunaEarnedAmount(s);
-      }
+    (customerAdvances || []).forEach((a) => {
+      addMonth(a.depositDate, a.totalAmount || 0);
     });
-    conferenceBookings.forEach(c => {
-      if (c.status === "Confirmed" && c.date) {
-        const month = c.date.substring(0, 7);
-        reportMap[month] = (reportMap[month] || 0) + ((c as any).amount || 0);
-      }
+    receipts.forEach((r) => {
+      addMonth(r.payment_date, r.amount_received || 0);
     });
-    (dailySalesHistory || []).forEach(h => {
-      if (h.date) {
-        const month = h.date.substring(0, 7);
-        reportMap[month] = (reportMap[month] || 0) + (h.totalSales || 0);
-      }
+    saunaBookings.forEach((s) => {
+      addMonth(s.date, getSaunaCollectedAmount(s));
+    });
+    conferenceBookings.forEach((c) => {
+      addMonth(c.date, getEventCollectedAmount(c));
+    });
+    (dailySalesHistory || []).forEach((h) => {
+      addMonth(h.date, h.totalSales || 0);
+    });
+    otherRevenues.forEach((r) => {
+      addMonth(r.date, r.amount || 0);
     });
     return Object.entries(reportMap)
       .map(([month, revenue]) => ({ month, revenue }))
       .sort((a, b) => b.month.localeCompare(a.month));
-  }, [bookings, conferenceBookings, saunaBookings, dailySalesHistory]);
+  }, [bookings, invoicedBookingIds, customerAdvances, receipts, conferenceBookings, saunaBookings, dailySalesHistory, otherRevenues]);
 
   const maxMonthlyRevenue = Math.max(...monthlyReport.map(r => r.revenue), 1);
 
@@ -138,37 +187,77 @@ export default function AdminDashboardPage() {
   // ── Report Computations ───────────────────────────────────────────
   const thisMonth = today.substring(0, 7);
 
-  // Drawer Daily (follows drawerDate, Today by default)
+  // Drawer Daily (follows drawerDate, Today by default — actual collected cash)
   const dayBookings = bookings.filter((b) => extractIsoDate(b.checkIn) === drawerDate);
   const dayConferences = conferenceBookings.filter((c) => extractIsoDate(c.date) === drawerDate);
-  const daySauna = saunaBookings.filter((s) => extractIsoDate(s.date) === drawerDate);
-  const daySaunaRevenue = daySauna.reduce((s, b) => s + getSaunaEarnedAmount(b), 0);
+  const dayRoomCollected = bookings
+    .filter(
+      (b) =>
+        b.status !== "Cancelled" &&
+        !invoicedBookingIds.has(b.id) &&
+        extractIsoDate(b.advanceDate || b.checkIn) === drawerDate
+    )
+    .reduce((s, b) => s + getBookingCollectedAmount(b), 0);
+  const dayAdvancesCollected = (customerAdvances || [])
+    .filter((a) => extractIsoDate(a.depositDate) === drawerDate)
+    .reduce((s, a) => s + (a.totalAmount || 0), 0);
+  const dayReceiptsCollected = receipts
+    .filter((r) => extractIsoDate(r.payment_date) === drawerDate)
+    .reduce((s, r) => s + (r.amount_received || 0), 0);
+  const daySaunaRevenue = saunaBookings
+    .filter((s) => extractIsoDate(s.date) === drawerDate)
+    .reduce((s, b) => s + getSaunaCollectedAmount(b), 0);
   const dayPosRevenue = (dailySalesHistory || [])
     .filter((h) => extractIsoDate(h.date) === drawerDate)
     .reduce((s, h) => s + (h.totalSales || 0), 0);
   const dayOtherRevenue = otherRevenues
     .filter((r) => extractIsoDate(r.date) === drawerDate)
     .reduce((s, r) => s + (r.amount || 0), 0);
-  const dayConfRevenue = dayConferences
-    .filter((c) => c.status === "Confirmed")
-    .reduce((s, c) => s + ((c as any).amount || 0), 0);
+  const dayConfRevenue = dayConferences.reduce((s, c) => s + getEventCollectedAmount(c), 0);
   const dayRevenue =
-    dayBookings.filter((b) => b.status === "Confirmed").reduce((s, b) => s + (b.amount || 0), 0) +
+    dayRoomCollected +
+    dayAdvancesCollected +
+    dayReceiptsCollected +
     daySaunaRevenue +
     dayConfRevenue +
     dayPosRevenue +
     dayOtherRevenue;
   const dayCheckouts = bookings.filter((b) => extractIsoDate(b.checkOut) === drawerDate);
 
-  // Monthly
-  const monthBookings = bookings.filter(b => b.checkIn.startsWith(thisMonth));
-  const monthSauna = saunaBookings.filter(s => s.date.startsWith(thisMonth));
-  const monthRevenue = monthBookings.filter(b => b.status === "Confirmed").reduce((s, b) => s + (b.amount || 0), 0);
-  const monthSaunaRevenue = monthSauna.reduce((s, b) => s + getSaunaEarnedAmount(b), 0);
-  const monthPosRevenue = (dailySalesHistory || []).filter(h => h.date?.startsWith(thisMonth)).reduce((s, h) => s + (h.totalSales || 0), 0);
-  const monthExpenses = expenses.filter(e => e.date.startsWith(thisMonth)).reduce((s, e) => s + (e.amount || 0), 0);
-  const monthOtherRevenue = otherRevenues.filter(r => r.date.startsWith(thisMonth)).reduce((s, r) => s + (r.amount || 0), 0);
-  const monthTotalRevenue = monthRevenue + monthOtherRevenue + monthSaunaRevenue + monthPosRevenue;
+  // Monthly (Current Month — actual collected cash)
+  const monthBookings = bookings.filter((b) => (extractIsoDate(b.checkIn) || "").startsWith(thisMonth));
+  const monthRoomCollected = bookings
+    .filter(
+      (b) =>
+        b.status !== "Cancelled" &&
+        !invoicedBookingIds.has(b.id) &&
+        (extractIsoDate(b.advanceDate || b.checkIn) || "").startsWith(thisMonth)
+    )
+    .reduce((s, b) => s + getBookingCollectedAmount(b), 0);
+  const monthAdvancesCollected = (customerAdvances || [])
+    .filter((a) => (extractIsoDate(a.depositDate) || "").startsWith(thisMonth))
+    .reduce((s, a) => s + (a.totalAmount || 0), 0);
+  const monthReceiptsCollected = receipts
+    .filter((r) => (extractIsoDate(r.payment_date) || "").startsWith(thisMonth))
+    .reduce((s, r) => s + (r.amount_received || 0), 0);
+  const monthRevenue = monthRoomCollected + monthAdvancesCollected + monthReceiptsCollected;
+  const monthSaunaRevenue = saunaBookings
+    .filter((s) => (extractIsoDate(s.date) || "").startsWith(thisMonth))
+    .reduce((s, b) => s + getSaunaCollectedAmount(b), 0);
+  const monthConfRevenue = conferenceBookings
+    .filter((c) => (extractIsoDate(c.date) || "").startsWith(thisMonth))
+    .reduce((s, c) => s + getEventCollectedAmount(c), 0);
+  const monthPosRevenue = (dailySalesHistory || [])
+    .filter((h) => (extractIsoDate(h.date) || "").startsWith(thisMonth))
+    .reduce((s, h) => s + (h.totalSales || 0), 0);
+  const monthExpenses = expenses
+    .filter((e) => (extractIsoDate(e.date) || "").startsWith(thisMonth))
+    .reduce((s, e) => s + (e.amount || 0), 0);
+  const monthOtherRevenue = otherRevenues
+    .filter((r) => (extractIsoDate(r.date) || "").startsWith(thisMonth))
+    .reduce((s, r) => s + (r.amount || 0), 0);
+  const monthTotalRevenue =
+    monthRevenue + monthConfRevenue + monthPosRevenue + monthOtherRevenue + monthSaunaRevenue;
   const monthProfit = monthTotalRevenue - monthExpenses;
 
   // Reception / Overall
@@ -183,14 +272,137 @@ export default function AdminDashboardPage() {
   const pendingConf = conferenceBookings.filter(b => b.status === "Pending").length;
   const occupancyRate = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0;
 
-  // ────────────────────────────────────────────────────────────────
+  // ── Period Collected Revenue Breakdown ────────────────────────────
+  const roomCollectedCalc = collectedRoomBookings.reduce((s, b) => s + getBookingCollectedAmount(b), 0);
+  const advancesCollectedCalc = filteredAdvances.reduce((s, a) => s + (a.totalAmount || 0), 0);
+  const receiptsCollectedCalc = filteredReceipts.reduce((s, r) => s + (r.amount_received || 0), 0);
+  const saunaCollectedCalc = filteredPaidSauna.reduce((s, b) => s + getSaunaCollectedAmount(b), 0);
+  const eventsCollectedCalc = filteredPaidEvents.reduce((s, c) => s + getEventCollectedAmount(c), 0);
+  const posCollectedCalc = filteredDailySales.reduce((s, h) => s + (h.totalSales || 0), 0);
+  const otherCollectedCalc = filteredOtherRevenues.reduce((s, r) => s + (r.amount || 0), 0);
 
   const totalRevenueCalc =
-    filteredBookings.filter(b => b.status === "Confirmed").reduce((s, b) => s + (b.amount || 0), 0) +
-    filteredSaunaBookings.reduce((s, b) => s + getSaunaEarnedAmount(b), 0) +
-    filteredConfBookings.filter(c => c.status === "Confirmed").reduce((s, c) => s + ((c as any).amount || 0), 0) +
-    filteredDailySales.reduce((s, h) => s + (h.totalSales || 0), 0) +
-    filteredOtherRevenues.reduce((s, r) => s + (r.amount || 0), 0);
+    roomCollectedCalc +
+    advancesCollectedCalc +
+    receiptsCollectedCalc +
+    saunaCollectedCalc +
+    eventsCollectedCalc +
+    posCollectedCalc +
+    otherCollectedCalc;
+
+  const revenueStreamBreakdown = [
+    { key: "rooms", label: (d as any).roomBookings || "Room Payments", amount: roomCollectedCalc, color: "bg-emerald-500", text: "text-emerald-700" },
+    { key: "advances", label: "Customer Advances", amount: advancesCollectedCalc, color: "bg-indigo-500", text: "text-indigo-700" },
+    { key: "invoices", label: "Invoices / Receipts", amount: receiptsCollectedCalc, color: "bg-teal-500", text: "text-teal-700" },
+    { key: "pos", label: "Dining & Bar (POS)", amount: posCollectedCalc, color: "bg-orange-500", text: "text-orange-700" },
+    { key: "sauna", label: "Sauna & Wellness", amount: saunaCollectedCalc, color: "bg-amber-500", text: "text-amber-700" },
+    { key: "events", label: "Conference & Events", amount: eventsCollectedCalc, color: "bg-purple-500", text: "text-purple-700" },
+    { key: "other", label: "Other Revenues", amount: otherCollectedCalc, color: "bg-green-500", text: "text-green-700" },
+  ].filter((s) => s.amount > 0);
+
+  const collectedLineItems = [
+    ...collectedRoomBookings.map((b) => ({
+      id: `room-${b.id}`,
+      date: extractIsoDate(b.advanceDate || b.checkIn) || b.checkIn,
+      title: `${b.guestName} (${b.roomType})`,
+      source: b.paymentStatus === "Partially Paid" ? "Room Advance" : "Room Payment",
+      ref: b.id,
+      method: b.paymentMethod || "Cash",
+      amount: getBookingCollectedAmount(b),
+    })),
+    ...filteredAdvances.map((a) => ({
+      id: `adv-${a.id}`,
+      date: extractIsoDate(a.depositDate) || a.depositDate,
+      title: a.guestName,
+      source: "Customer Advance",
+      ref: a.bookingId || a.id,
+      method: a.paymentMethod || "Cash",
+      amount: a.totalAmount || 0,
+    })),
+    ...filteredReceipts.map((r) => ({
+      id: `rec-${r.id}`,
+      date: extractIsoDate(r.payment_date) || r.payment_date,
+      title: r.customer?.name || r.invoice_reference_id,
+      source: "Invoice Receipt",
+      ref: r.receipt_number,
+      method: r.payment_method,
+      amount: r.amount_received || 0,
+    })),
+    ...filteredPaidSauna.map((s) => ({
+      id: `sauna-${s.id}`,
+      date: extractIsoDate(s.date) || s.date,
+      title: `${s.guestName} (${s.sessionType})`,
+      source: s.paymentStatus === "Partially Paid" ? "Sauna Partial" : "Sauna Paid",
+      ref: s.id,
+      method: s.paymentMethod || "Cash",
+      amount: getSaunaCollectedAmount(s),
+    })),
+    ...filteredPaidEvents.map((c) => ({
+      id: `event-${c.id}`,
+      date: extractIsoDate(c.date) || c.date,
+      title: `${c.contactName} (${c.eventType})`,
+      source: "Event Payment",
+      ref: c.id,
+      method: c.paymentMethod || "Cash",
+      amount: getEventCollectedAmount(c),
+    })),
+    ...filteredDailySales.map((h) => ({
+      id: `pos-${h.date}`,
+      date: extractIsoDate(h.date) || h.date,
+      title: `SimbaPOS Daily Sales (${h.totalItemsSold} items)`,
+      source: "POS Sales",
+      ref: h.date,
+      method: "POS",
+      amount: h.totalSales || 0,
+    })),
+    ...filteredOtherRevenues.map((r) => ({
+      id: `other-${r.id}`,
+      date: extractIsoDate(r.date) || r.date,
+      title: `${r.source}: ${r.description}`,
+      source: "Other Revenue",
+      ref: r.id,
+      method: "Cash",
+      amount: r.amount || 0,
+    })),
+  ].sort((a, b) => b.date.localeCompare(a.date));
+
+  // Unpaid / Pending Balances for the active period (NOT counted as collected cash)
+  const unpaidItems = [
+    ...filteredBookings
+      .filter((b) => !invoicedBookingIds.has(b.id) && getBookingUnpaidBalance(b) > 0)
+      .map((b) => ({
+        id: `unpaid-room-${b.id}`,
+        date: extractIsoDate(b.checkIn) || b.checkIn,
+        title: `${b.guestName} (${b.roomType}, ${b.paymentStatus || "Not Yet Paid"})`,
+        ref: b.id,
+        total: b.amount || 0,
+        paid: getBookingCollectedAmount(b),
+        balance: getBookingUnpaidBalance(b),
+      })),
+    ...filteredSaunaBookings
+      .filter((s) => isActiveSaunaSession(s.status) && getSaunaEarnedAmount(s) - getSaunaCollectedAmount(s) > 0)
+      .map((s) => ({
+        id: `unpaid-sauna-${s.id}`,
+        date: extractIsoDate(s.date) || s.date,
+        title: `${s.guestName} (Sauna, ${s.paymentStatus || "Not Yet Paid"})`,
+        ref: s.id,
+        total: getSaunaEarnedAmount(s),
+        paid: getSaunaCollectedAmount(s),
+        balance: getSaunaEarnedAmount(s) - getSaunaCollectedAmount(s),
+      })),
+    ...filteredConfBookings
+      .filter((c) => c.status === "Confirmed" && Math.max(0, ((c as any).amount || 0) - getEventCollectedAmount(c)) > 0)
+      .map((c) => ({
+        id: `unpaid-event-${c.id}`,
+        date: extractIsoDate(c.date) || c.date,
+        title: `${c.contactName} (${c.eventType}, ${c.paymentStatus || "Not Yet Paid"})`,
+        ref: c.id,
+        total: (c as any).amount || 0,
+        paid: getEventCollectedAmount(c),
+        balance: Math.max(0, ((c as any).amount || 0) - getEventCollectedAmount(c)),
+      })),
+  ];
+  const totalUnpaidBalance = unpaidItems.reduce((s, item) => s + item.balance, 0);
 
   const totalExpensesCalc = filteredExpenses.reduce((s, e) => s + (e.amount || 0), 0);
   const totalProfitCalc = totalRevenueCalc - totalExpensesCalc;
@@ -266,7 +478,7 @@ export default function AdminDashboardPage() {
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6 mb-6 sm:mb-12">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6 mb-6 sm:mb-8">
         {stats.map((stat, i) => (
           <motion.div key={i} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.08 }}>
             <Link href={stat.href} className="block bg-white p-4 sm:p-6 rounded-2xl sm:rounded-3xl border-2 border-gray-100 shadow-[0_10px_30px_rgba(0,0,0,0.03)] hover:border-gold hover:shadow-[0_10px_30px_rgba(251,191,36,0.1)] transition-all h-full">
@@ -282,6 +494,114 @@ export default function AdminDashboardPage() {
             </Link>
           </motion.div>
         ))}
+      </div>
+
+      {/* Revenue Breakdown & Sources (Where Collected Revenue Comes From) */}
+      <div className="mb-8 sm:mb-12 space-y-4">
+        <div className="bg-white rounded-3xl border-2 border-gray-100 p-5 sm:p-6 shadow-[0_10px_30px_rgba(0,0,0,0.03)]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 mb-4 border-b border-gray-100">
+            <div>
+              <h2 className="text-lg sm:text-xl font-black text-black">
+                {lang === "rw" ? "Inkomoko y'Amafaranga Yinjiye" : "Collected Revenue Breakdown"}
+              </h2>
+              <p className="text-xs text-gray-500 font-medium">
+                {lang === "rw"
+                  ? "Amafaranga nyakuri yishyuwe muri iki gihe (ibitarishyurwa ntibibarirwamo)."
+                  : "Actual cash, MoMo, card & POS payments received in this period (unpaid balances excluded)."}
+              </p>
+            </div>
+            <span className="text-sm font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-xl self-start sm:self-auto">
+              RWF {totalRevenueCalc.toLocaleString()}
+            </span>
+          </div>
+
+          {revenueStreamBreakdown.length === 0 ? (
+            <p className="text-sm text-gray-400 font-medium py-3">
+              {lang === "rw"
+                ? "Nta mafaranga yishyuwe yanditswe muri iki gihe."
+                : "No payments collected in this period."}
+            </p>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-2">
+                {revenueStreamBreakdown.map((stream) => (
+                  <div
+                    key={stream.key}
+                    className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-gray-50 border border-gray-200 text-xs"
+                  >
+                    <span className={`w-2.5 h-2.5 rounded-full ${stream.color}`} />
+                    <span className="font-bold text-gray-700">{stream.label}:</span>
+                    <span className={`font-black ${stream.text}`}>RWF {stream.amount.toLocaleString()}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="divide-y divide-gray-100 border border-gray-100 rounded-2xl overflow-hidden">
+                {collectedLineItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 bg-white hover:bg-gray-50/70 text-xs sm:text-sm"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-black truncate">
+                        {item.title}
+                        <span className="ml-2 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
+                          {item.source}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-gray-400 font-medium mt-0.5">
+                        {item.date} · {item.ref} · {item.method}
+                      </p>
+                    </div>
+                    <span className="font-black text-emerald-700 shrink-0">
+                      +RWF {item.amount.toLocaleString()}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {totalUnpaidBalance > 0 && (
+          <div className="bg-amber-50/70 rounded-3xl border-2 border-amber-200 p-5 sm:p-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+              <div>
+                <h3 className="text-sm sm:text-base font-black text-amber-900">
+                  {lang === "rw"
+                    ? "Ideni / Ibitarishyurwa (Ntibibaze mu Nyungu)"
+                    : "Unpaid / Pending Balances (Excluded from Collected Revenue)"}
+                </h3>
+                <p className="text-xs text-amber-800/80 font-medium">
+                  {lang === "rw"
+                    ? "Amafaranga ategerejwe ku byumba, sauna cyangwa ibirori byemejwe muri iki gihe."
+                    : "Outstanding balances on confirmed bookings, sauna sessions, or events in this period."}
+                </p>
+              </div>
+              <span className="text-sm font-black text-amber-900 bg-amber-100 border border-amber-300 px-3 py-1 rounded-xl self-start sm:self-auto">
+                RWF {totalUnpaidBalance.toLocaleString()}
+              </span>
+            </div>
+            <div className="space-y-2">
+              {unpaidItems.map((u) => (
+                <div
+                  key={u.id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 bg-white/80 border border-amber-200/80 rounded-xl px-4 py-2.5 text-xs"
+                >
+                  <div>
+                    <p className="font-bold text-black">{u.title}</p>
+                    <p className="text-[11px] text-gray-500">
+                      {u.date} · {u.ref} · Total: RWF {u.total.toLocaleString()} · Paid: RWF {u.paid.toLocaleString()}
+                    </p>
+                  </div>
+                  <span className="font-black text-amber-800 shrink-0">
+                    Due: RWF {u.balance.toLocaleString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Quick-jump shortcuts */}
@@ -852,16 +1172,20 @@ export default function AdminDashboardPage() {
                         <p className="text-3xl font-black text-emerald-700">RWF {monthTotalRevenue.toLocaleString()}</p>
                         <div className="mt-3 space-y-1.5 text-xs font-medium text-emerald-600">
                           <div className="flex justify-between">
-                            <span>{(d as any).roomBookings || "Room Bookings"}</span>
+                            <span>{(d as any).roomBookings || "Rooms, Advances & Invoices"}</span>
                             <span className="font-black">RWF {monthRevenue.toLocaleString()}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>POS Dining</span>
+                            <span className="font-black">RWF {monthPosRevenue.toLocaleString()}</span>
                           </div>
                           <div className="flex justify-between">
                             <span>Sauna & Spa</span>
                             <span className="font-black">RWF {monthSaunaRevenue.toLocaleString()}</span>
                           </div>
                           <div className="flex justify-between">
-                            <span>{(d as any).otherRevenue || "Other Revenue"}</span>
-                            <span className="font-black">RWF {monthOtherRevenue.toLocaleString()}</span>
+                            <span>{(d as any).otherRevenue || "Events & Other Revenue"}</span>
+                            <span className="font-black">RWF {(monthOtherRevenue + monthConfRevenue).toLocaleString()}</span>
                           </div>
                         </div>
                       </div>

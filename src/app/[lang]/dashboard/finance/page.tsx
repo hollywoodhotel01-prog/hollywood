@@ -20,13 +20,19 @@ import {
 import { useHotel } from "@/context/HotelContext";
 import { useFinance } from "@/context/FinanceContext";
 import { useLanguage } from "@/context/LanguageContext";
-import { getSaunaCollectedAmount, getSaunaEarnedAmount } from "@/lib/financeCalculations";
+import {
+  getBookingCollectedAmount,
+  getEventCollectedAmount,
+  getSaunaCollectedAmount,
+  getSaunaEarnedAmount,
+} from "@/lib/financeCalculations";
 import { formatReadableDate, getTodayIso, shiftIsoDate } from "@/lib/dateFilters";
 import { CustomerAdvance } from "@/types/finance";
 
 export default function DailyFinanceDashboard() {
   const { 
     bookings, 
+    conferenceBookings,
     saunaBookings,
     dailySalesHistory,
     expenses, 
@@ -107,10 +113,7 @@ export default function DailyFinanceDashboard() {
         !invoicedBookingIds.has(b.id) &&
         isDateMatch(b.advanceDate || b.checkIn)
     )
-    .reduce((s, b) => {
-      const adv = b.advancePaid !== undefined ? b.advancePaid : (b.paymentStatus === "Full Paid" ? b.amount : 0);
-      return s + adv;
-    }, 0);
+    .reduce((s, b) => s + getBookingCollectedAmount(b), 0);
 
   // Direct Customer Advances deposited on this date
   const directAdvancesCollectedToday = customerAdvances
@@ -121,6 +124,11 @@ export default function DailyFinanceDashboard() {
   const saunaCashCollectedToday = saunaBookings
     .filter(s => isDateMatch(s.date))
     .reduce((s, b) => s + getSaunaCollectedAmount(b), 0);
+
+  // Conference / Events paid today
+  const conferenceCashCollectedToday = (conferenceBookings || [])
+    .filter(c => isDateMatch(c.date))
+    .reduce((s, c) => s + getEventCollectedAmount(c), 0);
 
   // Sauna earned value today (Confirmed or Completed)
   const saunaRevenue = saunaBookings
@@ -138,7 +146,14 @@ export default function DailyFinanceDashboard() {
   const totalOtherRevenue = filteredOtherRevenues.reduce((s, r) => s + r.amount, 0);
 
   // Total Cash Inflow Today
-  const totalCashInflowToday = roomAdvancesCollectedToday + directAdvancesCollectedToday + diningRevenue + saunaCashCollectedToday + invoiceRevenue + totalOtherRevenue;
+  const totalCashInflowToday =
+    roomAdvancesCollectedToday +
+    directAdvancesCollectedToday +
+    diningRevenue +
+    saunaCashCollectedToday +
+    conferenceCashCollectedToday +
+    invoiceRevenue +
+    totalOtherRevenue;
 
   // 2. DAILY EARNED OPERATIONAL REVENUE (Consumption on selectedDate)
   // Daily room consumption for guests currently staying for the night of selectedDate
@@ -171,7 +186,7 @@ export default function DailyFinanceDashboard() {
   const bookingAdvancesHeld = bookings
     .filter(b => b.status !== "Cancelled")
     .reduce((s, b) => {
-      const adv = b.advancePaid !== undefined ? b.advancePaid : (b.paymentStatus === "Full Paid" ? b.amount : 0);
+      const adv = getBookingCollectedAmount(b);
       const consumed = b.consumedAmount || 0;
       return s + Math.max(0, adv - consumed);
     }, 0);

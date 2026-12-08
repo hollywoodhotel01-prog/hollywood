@@ -7,7 +7,7 @@ import { useHotel } from "@/context/HotelContext";
 import { useFinance } from "@/context/FinanceContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { authFetch } from "@/lib/authFetch";
-import { getSaunaCollectedAmount } from "@/lib/financeCalculations";
+import { getBookingCollectedAmount, getEventCollectedAmount, getSaunaCollectedAmount } from "@/lib/financeCalculations";
 import {
   ReportPeriod,
   getDateRangeForPeriod,
@@ -63,21 +63,18 @@ export default function ReportsDashboardPage() {
     receipts.map((r) => r.order_id).filter((id): id is string => Boolean(id))
   );
 
-  // 1. Calculate Revenues
+  // 1. Calculate Revenues (Actual Collected Cash)
   const roomRev = bookings
     .filter(
       (b) =>
         b.status !== "Cancelled" &&
         !invoicedBookingIds.has(b.id) &&
-        (isDateMatch(b.advanceDate || b.checkIn) || isDateMatch(b.checkIn))
+        isDateMatch(b.advanceDate || b.checkIn)
     )
-    .reduce((s, b) => {
-      const adv = b.advancePaid !== undefined ? b.advancePaid : (b.paymentStatus === "Full Paid" ? b.amount : 0);
-      return s + Math.max(0, adv);
-    }, 0);
+    .reduce((s, b) => s + getBookingCollectedAmount(b), 0);
 
   const advancesRev = (customerAdvances || []).filter(a => isDateMatch(a.depositDate)).reduce((s, a) => s + (a.totalAmount || 0), 0);
-  const conferenceRev = (conferenceBookings || []).filter(c => c.status !== "Declined" && isDateMatch(c.date)).reduce((s, c) => s + ((c as any).amount || 0), 0);
+  const conferenceRev = (conferenceBookings || []).filter(c => isDateMatch(c.date)).reduce((s, c) => s + getEventCollectedAmount(c), 0);
   const saunaRev = saunaBookings.filter(s => isDateMatch(s.date)).reduce((s, b) => s + getSaunaCollectedAmount(b), 0);
   const diningRev = dailySalesHistory?.filter(h => isDateMatch(h.date)).reduce((s, h) => s + h.totalSales, 0) || 0;
   const invoiceRev = receipts.filter(r => isDateMatch(r.payment_date)).reduce((s, r) => s + r.amount_received, 0);

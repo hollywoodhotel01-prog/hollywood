@@ -269,3 +269,71 @@ export function getSaunaCollectedAmount(session: SaunaRevenueInput): number {
   }
   return 0;
 }
+
+export interface BookingRevenueInput {
+  status?: string;
+  paymentStatus?: string;
+  amount?: number;
+  advancePaid?: number;
+}
+
+/**
+ * Computes actual cash collected for a room booking.
+ * - Excludes Cancelled or "Not Yet Paid" bookings (0).
+ * - Handles legacy "Full Paid" bookings where advancePaid was left as 0.
+ * - Caps collected amount cleanly at booking.amount when > 0.
+ */
+export function getBookingCollectedAmount(booking: BookingRevenueInput): number {
+  if (booking.status === "Cancelled" || booking.paymentStatus === "Not Yet Paid") {
+    return 0;
+  }
+  const total = Math.max(0, Number(booking.amount || 0));
+  const rawAdv = booking.advancePaid;
+  const adv = rawAdv !== undefined ? Math.max(0, Number(rawAdv) || 0) : undefined;
+
+  if (booking.paymentStatus === "Full Paid") {
+    if (adv !== undefined && adv > 0) {
+      return total > 0 ? Math.min(total, adv) : adv;
+    }
+    return total;
+  }
+
+  if (booking.paymentStatus === "Partially Paid") {
+    const partial = adv ?? 0;
+    return total > 0 ? Math.min(total, partial) : partial;
+  }
+
+  return adv ?? 0;
+}
+
+/**
+ * Computes remaining unpaid balance on a Confirmed room booking.
+ */
+export function getBookingUnpaidBalance(booking: BookingRevenueInput): number {
+  if (booking.status !== "Confirmed") return 0;
+  const total = Math.max(0, Number(booking.amount || 0));
+  return Math.max(0, total - getBookingCollectedAmount(booking));
+}
+
+export interface EventRevenueInput {
+  status?: string;
+  paymentStatus?: string;
+  amount?: number;
+  paidAmount?: number;
+}
+
+/**
+ * Computes actual cash collected for a conference/event booking.
+ */
+export function getEventCollectedAmount(event: EventRevenueInput): number {
+  if (event.status === "Declined") return 0;
+  const total = Math.max(0, Number(event.amount || 0));
+  if (event.paymentStatus === "Full Paid") return total;
+  if (event.paymentStatus === "Partially Paid") {
+    if (event.paidAmount !== undefined) {
+      return Math.max(0, Number(event.paidAmount) || 0);
+    }
+    return Math.round(total / 2);
+  }
+  return 0;
+}

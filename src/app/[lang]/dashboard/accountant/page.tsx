@@ -6,7 +6,12 @@ import { motion } from "framer-motion";
 import { BedDouble, ClipboardList, Printer, TrendingUp, Flame, Wallet, CalendarDays } from "lucide-react";
 import { useHotel } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
-import { getSaunaCollectedAmount, isActiveSaunaSession } from "@/lib/financeCalculations";
+import {
+  getBookingCollectedAmount,
+  getEventCollectedAmount,
+  getSaunaCollectedAmount,
+  isActiveSaunaSession,
+} from "@/lib/financeCalculations";
 import {
   ReportPeriod,
   getDateRangeForPeriod,
@@ -52,13 +57,10 @@ export default function AccountantDashboardPage() {
   const filteredAdvances = customerAdvances.filter(a => isDateMatch(a.depositDate));
   
   // Total Cash Inflow (Advance Deposits Paid + Direct Advances + Conferences Paid)
-  const roomCashInflow = filteredBookings.reduce((s, b) => {
-    const adv = b.advancePaid !== undefined ? b.advancePaid : (b.paymentStatus === "Full Paid" ? b.amount : 0);
-    return s + adv;
-  }, 0);
+  const roomCashInflow = filteredBookings.reduce((s, b) => s + getBookingCollectedAmount(b), 0);
 
   const directAdvancesInflow = filteredAdvances.reduce((s, a) => s + (a.totalAmount || 0), 0);
-  const conferenceRevenue = filteredConferences.reduce((s, c) => s + ((c as any).amount || 0), 0);
+  const conferenceRevenue = filteredConferences.reduce((s, c) => s + getEventCollectedAmount(c), 0);
   const saunaRevenue = filteredSauna.reduce((s, b) => s + getSaunaCollectedAmount(b), 0);
   
   // POS dining revenue
@@ -75,7 +77,7 @@ export default function AccountantDashboardPage() {
     + bookings
       .filter(b => b.status !== "Cancelled")
       .reduce((s, b) => {
-        const adv = b.advancePaid !== undefined ? b.advancePaid : (b.paymentStatus === "Full Paid" ? b.amount : 0);
+        const adv = getBookingCollectedAmount(b);
         const consumed = b.consumedAmount || 0;
         return s + Math.max(0, adv - consumed);
       }, 0);
