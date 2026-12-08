@@ -9,6 +9,7 @@ import {
   withSheetRetry,
 } from '@/lib/googleSheets';
 import { getOptionalStaff, requireStaff } from '@/lib/apiAuth';
+import { sortRecentFirst } from '@/lib/sortRecent';
 
 export async function GET(req: Request) {
   const auth = await requireStaff(req, ['admin', 'manager', 'receptionist', 'accountant']);
@@ -55,9 +56,11 @@ export async function GET(req: Request) {
         advancePaid,
         advanceDate,
         consumedAmount,
+        createdAt: row.get('CreatedAt') || '',
       };
     });
-    return NextResponse.json({ success: true, bookings });
+    const orderedBookings = sortRecentFirst(bookings.reverse());
+    return NextResponse.json({ success: true, bookings: orderedBookings });
   } catch (e: any) {
     return NextResponse.json({ success: false, error: e.message }, { status: 500 });
   }
@@ -76,7 +79,7 @@ export async function POST(req: Request) {
 
     const sheet = await getSheet('Bookings');
     await loadSheetHeaderRow(sheet);
-    const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount', 'Phone'].filter(h => !sheet.headerValues.includes(h));
+    const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount', 'Phone', 'CreatedAt'].filter(h => !sheet.headerValues.includes(h));
     if (needed.length > 0) {
       await withSheetRetry(() => sheet.setHeaderRow([...sheet.headerValues, ...needed]));
       invalidateSheetCache('Bookings');
@@ -119,6 +122,7 @@ export async function POST(req: Request) {
         AdvancePaid: advancePaid,
         AdvanceDate: advanceDate,
         ConsumedAmount: body.consumedAmount || 0,
+        CreatedAt: body.createdAt || new Date().toISOString(),
       })
     );
     invalidateSheetCache('Bookings');
@@ -136,7 +140,7 @@ export async function PUT(req: Request) {
     const body = await req.json();
     const sheet = await getSheet('Bookings');
     await loadSheetHeaderRow(sheet);
-    const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount', 'Phone'].filter(h => !sheet.headerValues.includes(h));
+    const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount', 'Phone', 'CreatedAt'].filter(h => !sheet.headerValues.includes(h));
     if (needed.length > 0) {
       await withSheetRetry(() => sheet.setHeaderRow([...sheet.headerValues, ...needed]));
       invalidateSheetCache('Bookings');

@@ -91,7 +91,7 @@ export default function OfflineSyncBanner() {
   return (
     <>
       {/* ─── FLOATING SYNC STATUS PILL ─────────────────────────────────── */}
-      <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2 pointer-events-auto">
+      <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2 pointer-events-auto print:hidden">
         <AnimatePresence>
           {/* Sync Success Toast */}
           {showSyncSuccessToast && (

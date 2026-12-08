@@ -22,6 +22,7 @@ import {
 } from "@/lib/offlineDb";
 import { syncEngine } from "@/lib/syncEngine";
 import { findCategoryExact, roomMatchesCategory, getCategoryPriceStatus } from "@/lib/roomCategories";
+import { sortRecentFirst } from "@/lib/sortRecent";
 
 export type UserRole = "admin" | "manager" | "cashier" | "receptionist" | "accountant";
 
@@ -60,6 +61,7 @@ export interface Booking {
   advancePaid?: number;
   advanceDate?: string;
   consumedAmount?: number;
+  createdAt?: string;
 }
 
 export const ROOM_PRICES: Record<string, number> = {
@@ -324,10 +326,10 @@ export function HotelProvider({ children }: { children: ReactNode }) {
           setRoomsData(ensureUniqueIds(cachedRooms));
           setRoomsLoaded(true);
         }
-        if (cachedSauna.length > 0) setSaunaBookings(ensureUniqueIds(cachedSauna));
-        if (cachedBookings.length > 0) setBookings(ensureUniqueIds(cachedBookings));
+        if (cachedSauna.length > 0) setSaunaBookings(sortRecentFirst(ensureUniqueIds(cachedSauna), true));
+        if (cachedBookings.length > 0) setBookings(sortRecentFirst(ensureUniqueIds(cachedBookings), true));
         if (cachedGuests.length > 0) setInHouseGuests(ensureUniqueIds(cachedGuests));
-        if (cachedEvents.length > 0) setConferenceBookings(ensureUniqueIds(cachedEvents));
+        if (cachedEvents.length > 0) setConferenceBookings(sortRecentFirst(ensureUniqueIds(cachedEvents), true));
         if (cachedExpenses.length > 0) setExpenses(ensureUniqueIds(cachedExpenses));
         if (cachedRevenues.length > 0) setOtherRevenues(ensureUniqueIds(cachedRevenues));
         if (cachedHistory.length > 0) setDailySalesHistory(cachedHistory);
@@ -540,7 +542,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         replaceStoreData(STORES.ROOMS, valid).catch(console.error);
       }
       if (!hasPendingFor("/api/bookings") && bookingsJson.success && Array.isArray(bookingsJson.bookings)) {
-        const valid = ensureUniqueIds<Booking>(bookingsJson.bookings);
+        const valid = sortRecentFirst(ensureUniqueIds<Booking>(bookingsJson.bookings));
         setBookings(valid);
         replaceStoreData(STORES.BOOKINGS, valid).catch(console.error);
       }
@@ -550,7 +552,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         replaceStoreData(STORES.GUESTS, valid).catch(console.error);
       }
       if (!hasPendingFor("/api/events") && eventsJson.success && Array.isArray(eventsJson.events)) {
-        const valid = ensureUniqueIds<ConferenceBooking>(eventsJson.events);
+        const valid = sortRecentFirst(ensureUniqueIds<ConferenceBooking>(eventsJson.events));
         setConferenceBookings(valid);
         replaceStoreData(STORES.EVENTS, valid).catch(console.error);
       }
@@ -569,7 +571,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         replaceStoreData(STORES.SALES_HISTORY, historyJson.entries).catch(console.error);
       }
       if (!hasPendingFor("/api/sauna") && saunaJson.success && Array.isArray(saunaJson.bookings)) {
-        const valid = ensureUniqueIds<SaunaBooking>(saunaJson.bookings);
+        const valid = sortRecentFirst(ensureUniqueIds<SaunaBooking>(saunaJson.bookings));
         setSaunaBookings(valid);
         replaceStoreData(STORES.SAUNA, valid).catch(console.error);
       }
@@ -843,6 +845,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
       advancePaid,
       advanceDate,
       consumedAmount: bookingData.consumedAmount || 0,
+      createdAt: new Date().toISOString(),
     };
 
     // 1. Update React State
@@ -1088,26 +1091,8 @@ export function HotelProvider({ children }: { children: ReactNode }) {
       return rLower === catLower;
     });
 
-    if (matchingRooms.length > 0) {
-      for (const room of matchingRooms) {
-        await editRoom(room.id, { price: targetPrice });
-      }
-    } else {
-      const canonicalType = cat
-        ? cat.name === "Executive Suite"
-          ? "Executive Suite"
-          : `${cat.name} Room`
-        : categoryName;
-      const cleanPrefix =
-        canonicalType.replace(/[^a-zA-Z0-9]/g, "").slice(0, 3).toUpperCase() || "CAT";
-      const newRoomId = `${cleanPrefix}-${Date.now().toString().slice(-3)}`;
-      await addRoom({
-        id: newRoomId,
-        type: canonicalType,
-        status: "Available",
-        housekeeper: "Front Desk",
-        price: targetPrice,
-      });
+    for (const room of matchingRooms) {
+      await editRoom(room.id, { price: targetPrice });
     }
   };
 

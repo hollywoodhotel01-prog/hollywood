@@ -9,6 +9,7 @@ import {
   withSheetRetry,
 } from '@/lib/googleSheets';
 import { getOptionalStaff, requireStaff } from '@/lib/apiAuth';
+import { sortRecentFirst } from '@/lib/sortRecent';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,22 +48,25 @@ export async function GET(req: Request) {
   try {
     const sheet = await getEventsSheetWithHeaders();
     const rows = await getSheetRows(sheet, { useCache: true });
-    const events = rows
-      .map((row: any) => ({
-        id: row.get('EventID') || '',
-        contactName: row.get('ContactName') || '',
-        phone: unsanitizeSheetText(row.get('Phone')),
-        eventType: row.get('EventType') || '',
-        guests: parseInt(row.get('Guests') || '0', 10) || 0,
-        date: row.get('Date') || '',
-        requirements: row.get('Requirements') || '',
-        status: (row.get('Status') || 'Pending') as 'Pending' | 'Confirmed' | 'Declined',
-        paymentMethod: row.get('PaymentMethod') || 'Cash',
-        paymentStatus: row.get('PaymentStatus') || 'Not Yet Paid',
-        amount: parseFloat(row.get('Amount') || '0') || 0,
-        createdAt: row.get('CreatedAt') || '',
-      }))
-      .filter((e: any) => e.id);
+    const events = sortRecentFirst(
+      rows
+        .map((row: any) => ({
+          id: row.get('EventID') || '',
+          contactName: row.get('ContactName') || '',
+          phone: unsanitizeSheetText(row.get('Phone')),
+          eventType: row.get('EventType') || '',
+          guests: parseInt(row.get('Guests') || '0', 10) || 0,
+          date: row.get('Date') || '',
+          requirements: row.get('Requirements') || '',
+          status: (row.get('Status') || 'Pending') as 'Pending' | 'Confirmed' | 'Declined',
+          paymentMethod: row.get('PaymentMethod') || 'Cash',
+          paymentStatus: row.get('PaymentStatus') || 'Not Yet Paid',
+          amount: parseFloat(row.get('Amount') || '0') || 0,
+          createdAt: row.get('CreatedAt') || '',
+        }))
+        .filter((e: any) => e.id)
+        .reverse()
+    );
     return NextResponse.json({ success: true, events });
   } catch (e: any) {
     return NextResponse.json({ success: false, error: e.message }, { status: 500 });

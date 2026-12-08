@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { BedDouble, CheckCircle, Clock, AlertCircle, Users, Calendar, CalendarDays, LogOut, ClipboardList, X, BarChart3, TrendingUp, DollarSign, Flame, Sparkles, Plus, Edit2, Check } from "lucide-react";
+import { BedDouble, CheckCircle, Clock, AlertCircle, Users, Calendar, CalendarDays, LogOut, ClipboardList, X, BarChart3, TrendingUp, DollarSign, Flame, Sparkles, Plus, Edit2, Check, Printer } from "lucide-react";
 import { useHotel, SaunaBooking, DEFAULT_SAUNA_PRICE, Booking, ConferenceBooking } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { ROOM_CATEGORIES, getCategoryPriceStatus, roomMatchesCategory } from "@/lib/roomCategories";
@@ -14,6 +14,9 @@ import {
   isDateInPeriod,
 } from "@/lib/dateFilters";
 import ReportDateFilterBar from "@/components/ReportDateFilterBar";
+import PrintableReportShell, {
+  PrintableSection,
+} from "@/components/reports/PrintableReportShell";
 
 const statusColor: Record<string, string> = {
   Available: "bg-green-50 text-green-700 border-green-200",
@@ -384,7 +387,7 @@ export default function ReceptionistDashboardPage() {
 
   return (
     <>
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-10">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-10 print:hidden">
         <div>
           <h1 className="text-4xl font-heading font-black text-black mb-2">{d.frontDesk}</h1>
           <p className="text-gray-600 font-medium text-lg">{d.welcomeRec?.replace("{name}", currentUser?.role || "")}</p>
@@ -408,7 +411,7 @@ export default function ReceptionistDashboardPage() {
       </div>
 
       {activeTab === "frontdesk" && (
-        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="print:hidden">
           {/* Room Status Summary with Date Picker */}
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4">
             <h2 className="text-xl font-black text-black">{d.dailyInsights}</h2>
@@ -499,10 +502,21 @@ export default function ReceptionistDashboardPage() {
 
                     <button
                       type="button"
+                      disabled={st.matchingRooms.length === 0}
                       onClick={() => handleOpenRateModal(cat)}
-                      className="w-full py-2.5 px-4 bg-black hover:bg-gold hover:text-black text-white text-xs font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                      title={
+                        st.matchingRooms.length === 0
+                          ? "Add a room in this category using Rooms Status -> Add Room first"
+                          : `Set nightly rate for ${cat.name}`
+                      }
+                      className={`w-full py-2.5 px-4 text-xs font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5 ${
+                        st.matchingRooms.length === 0
+                          ? "bg-gray-200 text-gray-500 cursor-not-allowed"
+                          : "bg-black hover:bg-gold hover:text-black text-white cursor-pointer"
+                      }`}
                     >
-                      <Edit2 size={13} /> Set Price Rate
+                      <Edit2 size={13} />{" "}
+                      {st.matchingRooms.length === 0 ? "Add Room First" : "Set Price Rate"}
                     </button>
                   </div>
                 );
@@ -1106,7 +1120,7 @@ export default function ReceptionistDashboardPage() {
       )}
 
       {activeTab === "sauna" && (
-        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-8">
+        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-8 print:hidden">
           {/* Sauna Controller KPI Overview */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             <div className="bg-white p-5 rounded-2xl border-2 border-gray-100 shadow-sm">
@@ -1301,101 +1315,99 @@ export default function ReceptionistDashboardPage() {
         </motion.div>
       )}
 
-      {activeTab === "reports" && (
-        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-10 print-container">
-          {/* Today-Default Period Snapshot & Past-Day Navigator */}
-          {(() => {
-            const pRange = getDateRangeForPeriod(reportPeriod, reportDate, lang);
-            const pBookings = bookings.filter(
-              (b) =>
-                b.status !== "Cancelled" &&
-                b.status !== "Pending" &&
-                (isDateInPeriod(b.checkIn, reportPeriod, reportDate) ||
-                  isDateInPeriod(b.advanceDate, reportPeriod, reportDate))
-            );
-            const pEvents = conferenceBookings.filter(
-              (c) => c.status === "Confirmed" && isDateInPeriod(c.date, reportPeriod, reportDate)
-            );
-            const pSauna = saunaBookings.filter(
-              (s) => isActiveSaunaSession(s.status) && isDateInPeriod(s.date, reportPeriod, reportDate)
-            );
-            const pPos = (dailySalesHistory || []).filter((h) =>
-              isDateInPeriod(h.date, reportPeriod, reportDate)
-            );
+      {activeTab === "reports" && (() => {
+        const pRange = getDateRangeForPeriod(reportPeriod, reportDate, lang);
+        const pBookings = bookings.filter(
+          (b) =>
+            b.status !== "Cancelled" &&
+            b.status !== "Pending" &&
+            (isDateInPeriod(b.checkIn, reportPeriod, reportDate) ||
+              isDateInPeriod(b.advanceDate, reportPeriod, reportDate))
+        );
+        const pEvents = conferenceBookings.filter(
+          (c) => c.status === "Confirmed" && isDateInPeriod(c.date, reportPeriod, reportDate)
+        );
+        const pSauna = saunaBookings.filter(
+          (s) => isActiveSaunaSession(s.status) && isDateInPeriod(s.date, reportPeriod, reportDate)
+        );
+        const pPos = (dailySalesHistory || []).filter((h) =>
+          isDateInPeriod(h.date, reportPeriod, reportDate)
+        );
 
-            const roomAmt = pBookings.reduce((s, b) => s + (b.amount || 0), 0);
-            const eventsAmt = pEvents.reduce((s, c) => s + ((c as any).amount || 0), 0);
-            const saunaAmt = pSauna.reduce((s, b) => s + getSaunaEarnedAmount(b), 0);
-            const posAmt = pPos.reduce((s, h) => s + (h.totalSales || 0), 0);
-            const totalAmt = roomAmt + eventsAmt + saunaAmt + posAmt;
-            const guestsTotal =
-              pBookings.length +
-              pEvents.reduce((s, c) => s + (c.guests || 0), 0) +
-              pSauna.reduce((s, b) => s + (b.guests || 1), 0);
+        const roomAmt = pBookings.reduce((s, b) => s + (b.amount || 0), 0);
+        const eventsAmt = pEvents.reduce((s, c) => s + ((c as any).amount || 0), 0);
+        const saunaAmt = pSauna.reduce((s, b) => s + getSaunaEarnedAmount(b), 0);
+        const posAmt = pPos.reduce((s, h) => s + (h.totalSales || 0), 0);
+        const totalAmt = roomAmt + eventsAmt + saunaAmt + posAmt;
+        const guestsTotal =
+          pBookings.length +
+          pEvents.reduce((s, c) => s + (c.guests || 0), 0) +
+          pSauna.reduce((s, b) => s + (b.guests || 1), 0);
 
-            return (
-              <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-[0_20px_50px_rgba(0,0,0,0.05)] overflow-hidden">
-                <div className="p-6 md:p-8 border-b-2 border-gray-100 bg-gray-50/50 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  <div>
-                    <div className="flex items-center gap-3">
-                      <CalendarDays size={24} className="text-gold" />
-                      <h2 className="text-2xl font-black text-black">
-                        {lang === "rw" ? "Raporo y'Igihe & Imikorere" : "Reception Period Performance"}
-                      </h2>
-                    </div>
-                    <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-xs">
-                      <span className="font-bold text-amber-900">{pRange.label}</span>
-                      <span className="text-amber-700/80 font-medium">({pRange.shortRange})</span>
-                    </div>
+        return (
+          <>
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-10 print:hidden">
+            {/* Today-Default Period Snapshot & Past-Day Navigator */}
+            <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-[0_20px_50px_rgba(0,0,0,0.05)] overflow-hidden">
+              <div className="p-6 md:p-8 border-b-2 border-gray-100 bg-gray-50/50 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-3">
+                    <CalendarDays size={24} className="text-gold" />
+                    <h2 className="text-2xl font-black text-black">
+                      {lang === "rw" ? "Raporo y'Igihe & Imikorere" : "Reception Period Performance"}
+                    </h2>
                   </div>
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 print:hidden">
-                    <ReportDateFilterBar
-                      period={reportPeriod}
-                      onPeriodChange={setReportPeriod}
-                      selectedDate={reportDate}
-                      onDateChange={setReportDate}
-                      lang={lang}
-                      align="right"
-                    />
-                    <button
-                      onClick={() => window.print()}
-                      className="bg-gold text-black px-4 py-2.5 rounded-xl font-bold flex items-center gap-2 hover:bg-yellow-500 transition-colors cursor-pointer"
-                    >
-                      <ClipboardList size={18} /> Download PDF
-                    </button>
+                  <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-xs">
+                    <span className="font-bold text-amber-900">{pRange.label}</span>
+                    <span className="text-amber-700/80 font-medium">({pRange.shortRange})</span>
                   </div>
                 </div>
-                <div className="p-6 md:p-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-                  <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
-                    <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">{d.totalGuests}</p>
-                    <p className="text-2xl font-black text-black mt-1">{guestsTotal}</p>
-                  </div>
-                  <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
-                    <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">{d.roomBookings}</p>
-                    <p className="text-2xl font-black text-black mt-1">{pBookings.length}</p>
-                  </div>
-                  <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
-                    <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">{d.eventsHosted}</p>
-                    <p className="text-2xl font-black text-black mt-1">{pEvents.length}</p>
-                  </div>
-                  <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
-                    <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Sauna Sessions</p>
-                    <p className="text-xl font-black text-black mt-1">
-                      {pSauna.length} <span className="text-xs font-bold text-amber-700 block">RWF {saunaAmt.toLocaleString()}</span>
-                    </p>
-                  </div>
-                  <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
-                    <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">POS Sales</p>
-                    <p className="text-xl font-black text-black mt-1">RWF {posAmt.toLocaleString()}</p>
-                  </div>
-                  <div className="bg-emerald-50 border border-emerald-100 rounded-2xl p-4">
-                    <p className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider">{d.revenue}</p>
-                    <p className="text-xl font-black text-emerald-700 mt-1">RWF {totalAmt.toLocaleString()}</p>
-                  </div>
+                <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 print:hidden">
+                  <ReportDateFilterBar
+                    period={reportPeriod}
+                    onPeriodChange={setReportPeriod}
+                    selectedDate={reportDate}
+                    onDateChange={setReportDate}
+                    lang={lang}
+                    align="right"
+                  />
+                  <button
+                    onClick={() => window.print()}
+                    className="bg-gold text-black px-4 py-2.5 rounded-xl font-bold flex items-center gap-2 hover:bg-yellow-500 transition-colors cursor-pointer"
+                  >
+                    <Printer size={18} /> {d.printReport || "Print Report"}
+                  </button>
                 </div>
               </div>
-            );
-          })()}
+              <div className="p-6 md:p-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+                <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
+                  <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">{d.totalGuests}</p>
+                  <p className="text-2xl font-black text-black mt-1">{guestsTotal}</p>
+                </div>
+                <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
+                  <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">{d.roomBookings}</p>
+                  <p className="text-2xl font-black text-black mt-1">{pBookings.length}</p>
+                </div>
+                <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
+                  <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">{d.eventsHosted}</p>
+                  <p className="text-2xl font-black text-black mt-1">{pEvents.length}</p>
+                </div>
+                <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
+                  <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Sauna Sessions</p>
+                  <p className="text-xl font-black text-black mt-1">
+                    {pSauna.length} <span className="text-xs font-bold text-amber-700 block">RWF {saunaAmt.toLocaleString()}</span>
+                  </p>
+                </div>
+                <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
+                  <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">POS Sales</p>
+                  <p className="text-xl font-black text-black mt-1">RWF {posAmt.toLocaleString()}</p>
+                </div>
+                <div className="bg-emerald-50 border border-emerald-100 rounded-2xl p-4">
+                  <p className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider">{d.revenue}</p>
+                  <p className="text-xl font-black text-emerald-700 mt-1">RWF {totalAmt.toLocaleString()}</p>
+                </div>
+              </div>
+            </div>
 
           <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-[0_20px_50px_rgba(0,0,0,0.05)] overflow-hidden">
             <div className="p-6 md:p-8 border-b-2 border-gray-100 bg-gray-50/50 flex items-center justify-between gap-3">
@@ -1463,8 +1475,218 @@ export default function ReceptionistDashboardPage() {
               )}
             </div>
           </div>
-        </motion.div>
-      )}
+          </motion.div>
+
+          {/* ── Official Printed Reception Performance Report (Hidden on Screen) ── */}
+          <PrintableReportShell
+            title="Reception Operations & Performance Report"
+            subtitle="Period Activity Details & Monthly Performance Summary"
+            periodLabel={pRange.label}
+            periodRange={pRange.shortRange}
+            preparedBy={currentUser?.displayName || currentUser?.email}
+            preparedRole={currentUser?.role}
+            signatories={["Receptionist / Front Desk", "Hotel Manager Verification"]}
+            summaryItems={[
+              {
+                label: d.totalGuests || "Total Guests",
+                value: String(guestsTotal),
+                tone: "neutral",
+                note: `${pBookings.length} room · ${pEvents.length} event · ${pSauna.length} sauna`,
+              },
+              {
+                label: "Rooms & Events",
+                value: `RWF ${(roomAmt + eventsAmt).toLocaleString()}`,
+                tone: "neutral",
+                note: `Rooms: ${roomAmt.toLocaleString()} · Events: ${eventsAmt.toLocaleString()}`,
+              },
+              {
+                label: "Sauna & POS",
+                value: `RWF ${(saunaAmt + posAmt).toLocaleString()}`,
+                tone: "neutral",
+                note: `Sauna: ${saunaAmt.toLocaleString()} · POS: ${posAmt.toLocaleString()}`,
+              },
+              {
+                label: d.revenue || "Total Period Revenue",
+                value: `RWF ${totalAmt.toLocaleString()}`,
+                tone: "positive",
+                note: pRange.label,
+              },
+            ]}
+          >
+            {/* 1. Confirmed Room Bookings in Period */}
+            <PrintableSection
+              title="Room Bookings in Period"
+              count={pBookings.length}
+              rightMeta={`Total: RWF ${roomAmt.toLocaleString()}`}
+            >
+              <table className="w-full border-collapse border border-gray-300 text-[10px]">
+                <thead>
+                  <tr className="bg-gray-100 text-left">
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold">Guest</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold">Room Type</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold">Check-in → Check-out</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold text-center">Nights</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold">Payment</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Amount (RWF)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pBookings.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="border border-gray-300 px-2 py-3 text-center text-gray-500">
+                        No confirmed room bookings in this period.
+                      </td>
+                    </tr>
+                  ) : (
+                    pBookings.map((b, idx) => (
+                      <tr key={b.id || idx} className={idx % 2 === 1 ? "bg-gray-50/50" : ""}>
+                        <td className="border border-gray-300 px-2 py-1 font-semibold">{b.guestName}</td>
+                        <td className="border border-gray-300 px-2 py-1">{b.roomType}</td>
+                        <td className="border border-gray-300 px-2 py-1 tabular-nums">{b.checkIn} → {b.checkOut}</td>
+                        <td className="border border-gray-300 px-2 py-1 text-center tabular-nums">{b.days || 1}</td>
+                        <td className="border border-gray-300 px-2 py-1">{b.paymentStatus || "Confirmed"}</td>
+                        <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">
+                          {(b.amount || 0).toLocaleString()}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </PrintableSection>
+
+            {/* 2. Conferences & Events in Period */}
+            <PrintableSection
+              title="Conferences & Events in Period"
+              count={pEvents.length}
+              rightMeta={`Total: RWF ${eventsAmt.toLocaleString()}`}
+            >
+              <table className="w-full border-collapse border border-gray-300 text-[10px]">
+                <thead>
+                  <tr className="bg-gray-100 text-left">
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold">Date</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold">Event Type</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold">Contact</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold text-center">Guests</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Amount (RWF)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pEvents.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="border border-gray-300 px-2 py-3 text-center text-gray-500">
+                        No confirmed events in this period.
+                      </td>
+                    </tr>
+                  ) : (
+                    pEvents.map((ev, idx) => (
+                      <tr key={ev.id || idx} className={idx % 2 === 1 ? "bg-gray-50/50" : ""}>
+                        <td className="border border-gray-300 px-2 py-1 tabular-nums">{ev.date}</td>
+                        <td className="border border-gray-300 px-2 py-1 font-semibold">{ev.eventType}</td>
+                        <td className="border border-gray-300 px-2 py-1">{ev.contactName}</td>
+                        <td className="border border-gray-300 px-2 py-1 text-center tabular-nums">{ev.guests || 0}</td>
+                        <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">
+                          {((ev as any).amount || 0).toLocaleString()}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </PrintableSection>
+
+            {/* 3. Sauna & Wellness Sessions in Period */}
+            <PrintableSection
+              title="Sauna & Wellness Sessions in Period"
+              count={pSauna.length}
+              rightMeta={`Total: RWF ${saunaAmt.toLocaleString()}`}
+            >
+              <table className="w-full border-collapse border border-gray-300 text-[10px]">
+                <thead>
+                  <tr className="bg-gray-100 text-left">
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold">Date / Slot</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold">Guest</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold">Session Type</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold text-center">Guests</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold">Payment</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Amount (RWF)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pSauna.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="border border-gray-300 px-2 py-3 text-center text-gray-500">
+                        No sauna sessions in this period.
+                      </td>
+                    </tr>
+                  ) : (
+                    pSauna.map((s, idx) => (
+                      <tr key={s.id || idx} className={idx % 2 === 1 ? "bg-gray-50/50" : ""}>
+                        <td className="border border-gray-300 px-2 py-1 tabular-nums">{s.date} · {s.timeSlot}</td>
+                        <td className="border border-gray-300 px-2 py-1 font-semibold">{s.guestName}</td>
+                        <td className="border border-gray-300 px-2 py-1">{s.sessionType}</td>
+                        <td className="border border-gray-300 px-2 py-1 text-center tabular-nums">{s.guests || 1}</td>
+                        <td className="border border-gray-300 px-2 py-1">{s.paymentStatus || "Not Yet Paid"}</td>
+                        <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">
+                          {getSaunaEarnedAmount(s).toLocaleString()}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </PrintableSection>
+
+            {/* 4. Monthly Performance History */}
+            <PrintableSection
+              title={d.monthlyPerformance || "Monthly Performance Summary"}
+              count={generatedReports.length}
+            >
+              <table className="w-full border-collapse border border-gray-300 text-[10px]">
+                <thead>
+                  <tr className="bg-gray-100 text-left">
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold">Month</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold text-center">Guests</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold text-center">Rooms</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold text-center">Events</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Sauna (RWF)</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">POS (RWF)</th>
+                    <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Total Revenue (RWF)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {generatedReports.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="border border-gray-300 px-2 py-3 text-center text-gray-500">
+                        No monthly performance data available yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    generatedReports.map((rep, idx) => (
+                      <tr key={idx} className={idx % 2 === 1 ? "bg-gray-50/50" : ""}>
+                        <td className="border border-gray-300 px-2 py-1 font-semibold">{rep.month}</td>
+                        <td className="border border-gray-300 px-2 py-1 text-center tabular-nums">{rep.totalGuests}</td>
+                        <td className="border border-gray-300 px-2 py-1 text-center tabular-nums">{rep.bookings}</td>
+                        <td className="border border-gray-300 px-2 py-1 text-center tabular-nums">{rep.events}</td>
+                        <td className="border border-gray-300 px-2 py-1 text-right tabular-nums">
+                          {(rep.saunaAmount || 0).toLocaleString()} ({rep.saunaCount})
+                        </td>
+                        <td className="border border-gray-300 px-2 py-1 text-right tabular-nums">
+                          {(rep.posAmount || 0).toLocaleString()}
+                        </td>
+                        <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">
+                          {(rep.totalAmount || 0).toLocaleString()}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </PrintableSection>
+          </PrintableReportShell>
+          </>
+        );
+      })()}
 
       {/* Room Details Modal */}
       <AnimatePresence>

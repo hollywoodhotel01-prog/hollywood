@@ -2,15 +2,42 @@
 
 import { useHotel, BookingStatus, SaunaBooking, DEFAULT_SAUNA_PRICE, Booking, ConferenceBooking } from "@/context/HotelContext";
 import { getCategoryPriceStatus } from "@/lib/roomCategories";
+import { getTodayIso } from "@/lib/dateFilters";
+import {
+  buildMonthlyBookingReport,
+  generateMonthlyBookingCsv,
+  shiftMonthIso,
+} from "@/lib/bookingReport";
+import PrintableReportShell, {
+  PrintableSection,
+} from "@/components/reports/PrintableReportShell";
 import { motion, AnimatePresence } from "framer-motion";
-import { Search, BedDouble, Calendar as CalendarIcon, Plus, X, CheckCircle, Flame, Edit2 } from "lucide-react";
-import { useState } from "react";
+import {
+  Search,
+  BedDouble,
+  Calendar as CalendarIcon,
+  Plus,
+  X,
+  CheckCircle,
+  Flame,
+  Edit2,
+  Download,
+  Printer,
+  FileBarChart2,
+  Users,
+  DollarSign,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
+import { useMemo, useState } from "react";
 
 export default function BookingsManagementPage() {
   const { 
     bookings, 
     conferenceBookings, 
     saunaBookings, 
+    inHouseGuests,
+    currentUser,
     updateBooking, 
     addConferenceBooking,
     updateConferenceBooking, 
@@ -22,6 +49,9 @@ export default function BookingsManagementPage() {
   } = useHotel();
   const [searchTerm, setSearchTerm] = useState("");
   const [activeTab, setActiveTab] = useState<"rooms" | "events" | "sauna">("rooms");
+  const [reportModal, setReportModal] = useState(false);
+  const [reportMonth, setReportMonth] = useState<string>(() => getTodayIso().slice(0, 7));
+  const [includePendingInReport, setIncludePendingInReport] = useState(false);
   const [addModal, setAddModal] = useState(false);
   const [saunaModal, setSaunaModal] = useState(false);
   const [eventModal, setEventModal] = useState(false);
@@ -155,6 +185,32 @@ export default function BookingsManagementPage() {
     b.sessionType.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
+  const monthlyReport = useMemo(
+    () =>
+      buildMonthlyBookingReport({
+        month: reportMonth,
+        bookings,
+        conferenceBookings,
+        saunaBookings,
+        inHouseGuests,
+        includePending: includePendingInReport,
+      }),
+    [reportMonth, bookings, conferenceBookings, saunaBookings, inHouseGuests, includePendingInReport]
+  );
+
+  const handleDownloadMonthlyCsv = () => {
+    const csv = generateMonthlyBookingCsv(monthlyReport);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `Bookings_Report_${monthlyReport.month}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    window.URL.revokeObjectURL(url);
+    link.remove();
+  };
+
   const tabs = [
     { id: "rooms", label: "Room Bookings", icon: BedDouble, count: filteredBookings.length },
     { id: "events", label: "Event Bookings", icon: CalendarIcon, count: filteredEvents.length },
@@ -163,12 +219,20 @@ export default function BookingsManagementPage() {
 
   return (
     <>
+      <div className="print:hidden">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
         <div>
           <h1 className="text-4xl font-heading font-black text-black mb-2">Bookings</h1>
           <p className="text-gray-600 font-medium text-lg">View and manage all guest reservations, events, and sauna sessions.</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setReportModal(true)}
+            className="flex items-center gap-2 px-5 py-3 bg-white border-2 border-gray-200 hover:border-gold text-black rounded-xl font-bold transition-all shadow-xs hover:shadow-md cursor-pointer"
+          >
+            <FileBarChart2 size={18} className="text-gold-dark" /> Monthly Report &amp; Export
+          </button>
           {activeTab === "rooms" && (
             <button
               onClick={() => setAddModal(true)}
@@ -1185,7 +1249,395 @@ export default function BookingsManagementPage() {
             </motion.div>
           </div>
         )}
+
+        {/* Monthly Booking Report & Export Modal */}
+        {reportModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              className="bg-white rounded-3xl p-6 md:p-8 w-full max-w-4xl shadow-2xl relative max-h-[90vh] flex flex-col"
+            >
+              <button
+                type="button"
+                onClick={() => setReportModal(false)}
+                className="absolute top-4 right-4 p-2 text-gray-400 hover:text-black rounded-full hover:bg-gray-100 transition-colors cursor-pointer"
+                aria-label="Close Monthly Report"
+              >
+                <X size={20} />
+              </button>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-gray-100 pr-8">
+                <div className="flex items-center gap-3">
+                  <div className="p-3 bg-black rounded-2xl text-gold shadow-sm">
+                    <FileBarChart2 size={22} />
+                  </div>
+                  <div>
+                    <h2 className="text-2xl font-black text-black">Monthly Booking Report</h2>
+                    <p className="text-xs text-gray-500 font-medium">
+                      Total guests hosted &amp; money brought in for {monthlyReport.monthLabel}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Month Picker & Include Pending */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1 bg-gray-100 border border-gray-200 rounded-xl p-1">
+                    <button
+                      type="button"
+                      onClick={() => setReportMonth((m) => shiftMonthIso(m, -1))}
+                      className="p-1.5 rounded-lg text-gray-600 hover:text-black hover:bg-white transition-colors cursor-pointer"
+                      aria-label="Previous month"
+                    >
+                      <ChevronLeft size={16} />
+                    </button>
+                    <input
+                      type="month"
+                      value={reportMonth}
+                      onChange={(e) => {
+                        if (e.target.value) setReportMonth(e.target.value);
+                      }}
+                      className="bg-transparent px-2 py-1 text-xs sm:text-sm font-black text-black outline-none cursor-pointer"
+                      aria-label="Select report month"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setReportMonth((m) => shiftMonthIso(m, 1))}
+                      className="p-1.5 rounded-lg text-gray-600 hover:text-black hover:bg-white transition-colors cursor-pointer"
+                      aria-label="Next month"
+                    >
+                      <ChevronRight size={16} />
+                    </button>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs font-bold text-gray-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={includePendingInReport}
+                      onChange={(e) => setIncludePendingInReport(e.target.checked)}
+                      className="rounded border-gray-300 accent-black cursor-pointer"
+                    />
+                    Include Pending
+                  </label>
+                </div>
+              </div>
+
+              <div className="overflow-y-auto py-5 space-y-6 flex-1">
+                {/* Summary KPI Cards */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                  <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-blue-700 mb-1">
+                      <Users size={13} /> Total Guests
+                    </div>
+                    <p className="text-2xl sm:text-3xl font-black text-black">
+                      {monthlyReport.totalGuests.toLocaleString()}
+                    </p>
+                    <p className="text-[11px] text-gray-500 font-medium mt-1">
+                      {monthlyReport.categories.map((c) => `${c.category}: ${c.guests}`).join(" · ")}
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-700 mb-1">
+                      <DollarSign size={13} /> Money Brought
+                    </div>
+                    <p className="text-xl sm:text-2xl font-black text-emerald-700">
+                      RWF {monthlyReport.totalMoneyBrought.toLocaleString()}
+                    </p>
+                    <p className="text-[11px] text-gray-500 font-medium mt-1">
+                      Cash / Advance collected
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-800 mb-1">
+                      <DollarSign size={13} /> Total Value
+                    </div>
+                    <p className="text-xl sm:text-2xl font-black text-black">
+                      RWF {monthlyReport.totalValue.toLocaleString()}
+                    </p>
+                    <p className="text-[11px] text-gray-500 font-medium mt-1">
+                      Balance: RWF {monthlyReport.outstandingBalance.toLocaleString()}
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-gray-50 border border-gray-200">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1">
+                      <CalendarIcon size={13} /> Total Bookings
+                    </div>
+                    <p className="text-2xl sm:text-3xl font-black text-black">
+                      {monthlyReport.totalBookings}
+                    </p>
+                    <p className="text-[11px] text-gray-500 font-medium mt-1">
+                      {monthlyReport.categories
+                        .map((c) => `${c.category}: ${c.bookingsCount}`)
+                        .join(" · ")}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Category Breakdown Table */}
+                <div className="rounded-2xl border border-gray-200 overflow-hidden">
+                  <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
+                    <h3 className="text-xs font-black uppercase tracking-wider text-gray-700">
+                      Monthly Breakdown by Service
+                    </h3>
+                    <span className="text-xs font-bold text-gray-500">{monthlyReport.monthLabel}</span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs sm:text-sm">
+                      <thead className="bg-white text-gray-400 border-b border-gray-100">
+                        <tr>
+                          <th className="px-4 py-2.5 font-bold uppercase tracking-wider text-[11px]">Category</th>
+                          <th className="px-4 py-2.5 font-bold uppercase tracking-wider text-[11px] text-right">Bookings</th>
+                          <th className="px-4 py-2.5 font-bold uppercase tracking-wider text-[11px] text-right">Total Guests</th>
+                          <th className="px-4 py-2.5 font-bold uppercase tracking-wider text-[11px] text-right">Total Value</th>
+                          <th className="px-4 py-2.5 font-bold uppercase tracking-wider text-[11px] text-right">Money Brought</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {monthlyReport.categories.map((cat) => (
+                          <tr key={cat.category} className="hover:bg-gray-50/60">
+                            <td className="px-4 py-3 font-bold text-black">{cat.label}</td>
+                            <td className="px-4 py-3 text-right font-semibold text-gray-700">{cat.bookingsCount}</td>
+                            <td className="px-4 py-3 text-right font-black text-blue-700">{cat.guests}</td>
+                            <td className="px-4 py-3 text-right font-semibold text-gray-800">
+                              RWF {cat.totalValue.toLocaleString()}
+                            </td>
+                            <td className="px-4 py-3 text-right font-black text-emerald-700">
+                              RWF {cat.moneyBrought.toLocaleString()}
+                            </td>
+                          </tr>
+                        ))}
+                        <tr className="bg-gray-50 font-black text-black">
+                          <td className="px-4 py-3">Total ({monthlyReport.monthLabel})</td>
+                          <td className="px-4 py-3 text-right">{monthlyReport.totalBookings}</td>
+                          <td className="px-4 py-3 text-right text-blue-700">{monthlyReport.totalGuests}</td>
+                          <td className="px-4 py-3 text-right">RWF {monthlyReport.totalValue.toLocaleString()}</td>
+                          <td className="px-4 py-3 text-right text-emerald-700">
+                            RWF {monthlyReport.totalMoneyBrought.toLocaleString()}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Detailed Bookings Preview */}
+                <div className="rounded-2xl border border-gray-200 overflow-hidden">
+                  <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
+                    <h3 className="text-xs font-black uppercase tracking-wider text-gray-700">
+                      Included Bookings ({monthlyReport.rows.length})
+                    </h3>
+                  </div>
+                  <div className="overflow-x-auto max-h-60">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-white text-gray-400 border-b border-gray-100 sticky top-0">
+                        <tr>
+                          <th className="px-4 py-2 font-bold uppercase tracking-wider text-[10px]">Type</th>
+                          <th className="px-4 py-2 font-bold uppercase tracking-wider text-[10px]">Guest</th>
+                          <th className="px-4 py-2 font-bold uppercase tracking-wider text-[10px]">Date</th>
+                          <th className="px-4 py-2 font-bold uppercase tracking-wider text-[10px] text-right">Guests</th>
+                          <th className="px-4 py-2 font-bold uppercase tracking-wider text-[10px]">Status</th>
+                          <th className="px-4 py-2 font-bold uppercase tracking-wider text-[10px] text-right">Value</th>
+                          <th className="px-4 py-2 font-bold uppercase tracking-wider text-[10px] text-right">Brought</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {monthlyReport.rows.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="px-4 py-8 text-center text-gray-400 font-medium">
+                              No bookings found for {monthlyReport.monthLabel}.
+                            </td>
+                          </tr>
+                        ) : (
+                          monthlyReport.rows.map((row, idx) => (
+                            <tr key={`${row.category}-${row.id}-${idx}`} className="hover:bg-gray-50/70">
+                              <td className="px-4 py-2.5 font-bold text-gray-700">{row.category}</td>
+                              <td className="px-4 py-2.5">
+                                <span className="font-bold text-black block">{row.guestName}</span>
+                                <span className="text-[10px] text-gray-400">{row.id} · {row.details}</span>
+                              </td>
+                              <td className="px-4 py-2.5 text-gray-600 whitespace-nowrap">
+                                {row.date}
+                                {row.endDate ? ` → ${row.endDate}` : ""}
+                              </td>
+                              <td className="px-4 py-2.5 text-right font-bold text-black">{row.guests}</td>
+                              <td className="px-4 py-2.5">
+                                <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-700 font-bold text-[10px]">
+                                  {row.status}
+                                </span>
+                              </td>
+                              <td className="px-4 py-2.5 text-right font-semibold text-gray-700 whitespace-nowrap">
+                                RWF {row.totalValue.toLocaleString()}
+                              </td>
+                              <td className="px-4 py-2.5 text-right font-black text-emerald-700 whitespace-nowrap">
+                                RWF {row.moneyBrought.toLocaleString()}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              {/* Export Footer */}
+              <div className="pt-4 border-t border-gray-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => setReportModal(false)}
+                  className="px-5 py-3 rounded-xl font-bold border-2 border-gray-200 text-gray-600 hover:border-gray-400 transition-colors cursor-pointer text-sm"
+                >
+                  Close
+                </button>
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-bold bg-gray-100 hover:bg-gray-200 text-black transition-colors cursor-pointer text-sm"
+                  >
+                    <Printer size={17} /> Print / Save PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadMonthlyCsv}
+                    className="flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-black bg-black hover:bg-gold hover:text-black text-white transition-all shadow-md cursor-pointer text-sm"
+                  >
+                    <Download size={17} /> Export CSV ({monthlyReport.month})
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
       </AnimatePresence>
+      </div>
+
+      {/* Official Printed Monthly Booking Report (Hidden on Screen) */}
+      <PrintableReportShell
+        title="Monthly Booking & Guest Revenue Report"
+        subtitle={
+          includePendingInReport
+            ? "Confirmed, Completed & Pending Reservations"
+            : "Confirmed & Completed Reservations"
+        }
+        periodLabel={monthlyReport.monthLabel}
+        periodRange={monthlyReport.month}
+        preparedBy={currentUser?.displayName || currentUser?.email}
+        preparedRole={currentUser?.role}
+        summaryItems={[
+          {
+            label: "Total Guests Hosted",
+            value: String(monthlyReport.totalGuests),
+            tone: "neutral",
+            note: monthlyReport.categories.map((c) => `${c.category}: ${c.guests}`).join(" · "),
+          },
+          {
+            label: "Money Brought (Collected)",
+            value: `RWF ${monthlyReport.totalMoneyBrought.toLocaleString()}`,
+            tone: "positive",
+            note: "Cash & advances received",
+          },
+          {
+            label: "Total Booking Value",
+            value: `RWF ${monthlyReport.totalValue.toLocaleString()}`,
+            tone: "neutral",
+            note: `Outstanding: RWF ${monthlyReport.outstandingBalance.toLocaleString()}`,
+          },
+          {
+            label: "Total Bookings",
+            value: String(monthlyReport.totalBookings),
+            tone: "accent",
+            note: monthlyReport.categories.map((c) => `${c.category}: ${c.bookingsCount}`).join(" · "),
+          },
+        ]}
+      >
+        <PrintableSection
+          title="Category Summary"
+          count={monthlyReport.categories.length}
+          rightMeta={`Total Guests: ${monthlyReport.totalGuests} · Money Brought: RWF ${monthlyReport.totalMoneyBrought.toLocaleString()}`}
+        >
+          <table className="w-full border-collapse border border-gray-300 text-[10px]">
+            <thead>
+              <tr className="bg-gray-100 text-left">
+                <th className="border border-gray-300 px-2 py-1.5 font-bold">Category</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Bookings</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Total Guests</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Total Value (RWF)</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Money Brought (RWF)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {monthlyReport.categories.map((cat) => (
+                <tr key={cat.category}>
+                  <td className="border border-gray-300 px-2 py-1 font-semibold">{cat.label}</td>
+                  <td className="border border-gray-300 px-2 py-1 text-right tabular-nums">{cat.bookingsCount}</td>
+                  <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">{cat.guests}</td>
+                  <td className="border border-gray-300 px-2 py-1 text-right tabular-nums">{cat.totalValue.toLocaleString()}</td>
+                  <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">{cat.moneyBrought.toLocaleString()}</td>
+                </tr>
+              ))}
+              <tr className="bg-gray-100 font-bold">
+                <td className="border border-gray-300 px-2 py-1.5">Total ({monthlyReport.monthLabel})</td>
+                <td className="border border-gray-300 px-2 py-1.5 text-right tabular-nums">{monthlyReport.totalBookings}</td>
+                <td className="border border-gray-300 px-2 py-1.5 text-right tabular-nums">{monthlyReport.totalGuests}</td>
+                <td className="border border-gray-300 px-2 py-1.5 text-right tabular-nums">{monthlyReport.totalValue.toLocaleString()}</td>
+                <td className="border border-gray-300 px-2 py-1.5 text-right tabular-nums">{monthlyReport.totalMoneyBrought.toLocaleString()}</td>
+              </tr>
+            </tbody>
+          </table>
+        </PrintableSection>
+
+        <PrintableSection
+          title="Detailed Monthly Bookings"
+          count={monthlyReport.rows.length}
+          rightMeta={monthlyReport.monthLabel}
+        >
+          <table className="w-full border-collapse border border-gray-300 text-[10px]">
+            <thead>
+              <tr className="bg-gray-100 text-left">
+                <th className="border border-gray-300 px-2 py-1.5 font-bold">Type</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold">Ref ID</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold">Guest / Contact</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold">Details</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold">Date</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Guests</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold">Payment</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Total Value</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Money Brought</th>
+              </tr>
+            </thead>
+            <tbody>
+              {monthlyReport.rows.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="border border-gray-300 px-2 py-3 text-center text-gray-500">
+                    No bookings recorded for {monthlyReport.monthLabel}.
+                  </td>
+                </tr>
+              ) : (
+                monthlyReport.rows.map((row, idx) => (
+                  <tr key={`${row.category}-${row.id}-${idx}`} className={idx % 2 === 1 ? "bg-gray-50/50" : ""}>
+                    <td className="border border-gray-300 px-2 py-1 font-semibold">{row.category}</td>
+                    <td className="border border-gray-300 px-2 py-1 font-mono">{row.id}</td>
+                    <td className="border border-gray-300 px-2 py-1 font-semibold">{row.guestName}</td>
+                    <td className="border border-gray-300 px-2 py-1">{row.details}</td>
+                    <td className="border border-gray-300 px-2 py-1 tabular-nums">
+                      {row.date}{row.endDate ? ` → ${row.endDate}` : ""}
+                    </td>
+                    <td className="border border-gray-300 px-2 py-1 text-right tabular-nums">{row.guests}</td>
+                    <td className="border border-gray-300 px-2 py-1">{row.paymentStatus}</td>
+                    <td className="border border-gray-300 px-2 py-1 text-right tabular-nums">{row.totalValue.toLocaleString()}</td>
+                    <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">{row.moneyBrought.toLocaleString()}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </PrintableSection>
+      </PrintableReportShell>
     </>
   );
 }

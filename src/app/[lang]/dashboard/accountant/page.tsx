@@ -14,6 +14,9 @@ import {
   isDateInPeriod,
 } from "@/lib/dateFilters";
 import ReportDateFilterBar from "@/components/ReportDateFilterBar";
+import PrintableReportShell, {
+  PrintableSection,
+} from "@/components/reports/PrintableReportShell";
 
 function RevenueBar({ label, value, total, color }: { label: string; value: number; total: number; color: string }) {
   const pct = total > 0 ? Math.round((value / total) * 100) : 0;
@@ -34,7 +37,7 @@ function RevenueBar({ label, value, total, color }: { label: string; value: numb
 }
 
 export default function AccountantDashboardPage() {
-  const { bookings, conferenceBookings, dailySalesReport, dailySalesHistory, saunaBookings, customerAdvances } = useHotel();
+  const { bookings, conferenceBookings, dailySalesReport, dailySalesHistory, saunaBookings, customerAdvances, currentUser } = useHotel();
   const { lang } = useLanguage();
   const [period, setPeriod] = useState<ReportPeriod>("today");
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIso());
@@ -59,8 +62,8 @@ export default function AccountantDashboardPage() {
   const saunaRevenue = filteredSauna.reduce((s, b) => s + getSaunaCollectedAmount(b), 0);
   
   // POS dining revenue
-  const diningRevenue = dailySalesHistory
-    ?.filter(h => isDateMatch(h.date))
+  const filteredPosHistory = dailySalesHistory?.filter(h => isDateMatch(h.date)) || [];
+  const diningRevenue = filteredPosHistory
     .reduce((s, h) => s + h.totalSales, 0) || (dailySalesReport && isDateMatch(dailySalesReport.date) ? dailySalesReport.totalSales : 0);
 
   const totalOperationalRevenue = roomCashInflow + directAdvancesInflow + diningRevenue + saunaRevenue + conferenceRevenue;
@@ -78,7 +81,8 @@ export default function AccountantDashboardPage() {
       }, 0);
 
   return (
-    <div className="print-container">
+    <>
+    <div className="print:hidden">
       {/* Header */}
       <div className="mb-10 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
         <div>
@@ -334,19 +338,355 @@ export default function AccountantDashboardPage() {
           </div>
         </div>
       )}
-
-      <style dangerouslySetInnerHTML={{__html: `
-        @media print {
-          body { background: white; }
-          .no-print { display: none !important; }
-          .print-container { padding: 0; }
-          .page-break-inside-avoid { page-break-inside: avoid; }
-          .shadow-[0_10px_30px_rgba(0,0,0,0.03)], .shadow-[0_20px_50px_rgba(0,0,0,0.05)] {
-            box-shadow: none !important;
-            border-color: #e5e7eb !important;
-          }
-        }
-      `}} />
     </div>
+
+    {/* ── Official Printed Operational Revenue & Advances Report ─────── */}
+    <PrintableReportShell
+      title="Operational Revenue & Advances Report"
+      subtitle="Collections, Customer Advance Deposits & Operational Service Logs"
+      periodLabel={activeRange.label}
+      periodRange={activeRange.shortRange}
+      preparedBy={currentUser?.displayName || currentUser?.email}
+      preparedRole={currentUser?.role}
+      summaryItems={[
+        {
+          label: "Total Collections & Revenue",
+          value: `RWF ${totalOperationalRevenue.toLocaleString()}`,
+          tone: "positive",
+          note: "All streams combined",
+        },
+        {
+          label: "Room Cash & Advances",
+          value: `RWF ${(roomCashInflow + directAdvancesInflow).toLocaleString()}`,
+          tone: "neutral",
+          note: `${filteredBookings.length} booking(s) · ${filteredAdvances.length} folio(s)`,
+        },
+        {
+          label: "POS / Sauna / Events",
+          value: `RWF ${(diningRevenue + saunaRevenue + conferenceRevenue).toLocaleString()}`,
+          tone: "neutral",
+          note: `POS: ${diningRevenue.toLocaleString()} · Sauna: ${saunaRevenue.toLocaleString()}`,
+        },
+        {
+          label: "Advances Held (Unearned)",
+          value: `RWF ${totalAdvancesHeld.toLocaleString()}`,
+          tone: "accent",
+          note: "Unconsumed customer credit",
+        },
+      ]}
+    >
+      {/* 1. Revenue & Inflow Streams Summary */}
+      <PrintableSection
+        title="Revenue & Inflow Streams Summary"
+        rightMeta={`Total: RWF ${totalOperationalRevenue.toLocaleString()}`}
+      >
+        <table className="w-full border-collapse border border-gray-300 text-[10px]">
+          <thead>
+            <tr className="bg-gray-100 text-left">
+              <th className="border border-gray-300 px-2 py-1.5 font-bold">Stream</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Share</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Amount (RWF)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[
+              { label: "Room Bookings & Advances", value: roomCashInflow },
+              { label: "Customer Advance Folios", value: directAdvancesInflow },
+              { label: "Sauna & Wellness", value: saunaRevenue },
+              { label: "Conferences & Events", value: conferenceRevenue },
+              { label: "Dining & Bar (POS)", value: diningRevenue },
+            ].map((row, idx) => {
+              const pct = totalOperationalRevenue > 0
+                ? ((row.value / totalOperationalRevenue) * 100).toFixed(1)
+                : "0.0";
+              return (
+                <tr key={idx}>
+                  <td className="border border-gray-300 px-2 py-1 font-semibold">{row.label}</td>
+                  <td className="border border-gray-300 px-2 py-1 text-right tabular-nums">{pct}%</td>
+                  <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">
+                    {row.value.toLocaleString()}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot>
+            <tr className="bg-gray-100 font-black">
+              <td className="border border-gray-300 px-2 py-1.5">Total Operational Collections</td>
+              <td className="border border-gray-300 px-2 py-1.5 text-right">100%</td>
+              <td className="border border-gray-300 px-2 py-1.5 text-right tabular-nums">
+                RWF {totalOperationalRevenue.toLocaleString()}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </PrintableSection>
+
+      {/* 2. Room Bookings & Advances Detail */}
+      <PrintableSection
+        title="Room Bookings & Advances Detail"
+        count={filteredBookings.length}
+        rightMeta={`Total Advance Paid: RWF ${roomCashInflow.toLocaleString()}`}
+      >
+        <table className="w-full border-collapse border border-gray-300 text-[10px]">
+          <thead>
+            <tr className="bg-gray-100 text-left">
+              <th className="border border-gray-300 px-2 py-1.5 font-bold">Date</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold">Guest</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold">Room Type</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold text-center">Nights</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold">Payment Status</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Stay Total (RWF)</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Advance Paid (RWF)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredBookings.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="border border-gray-300 px-2 py-3 text-center text-gray-500">
+                  No room bookings in this period.
+                </td>
+              </tr>
+            ) : (
+              filteredBookings.map((b, idx) => {
+                const adv = b.advancePaid !== undefined ? b.advancePaid : (b.paymentStatus === "Full Paid" ? b.amount : 0);
+                return (
+                  <tr key={`${b.id}-${idx}`} className={idx % 2 === 1 ? "bg-gray-50/50" : ""}>
+                    <td className="border border-gray-300 px-2 py-1 tabular-nums">{b.advanceDate || b.checkIn}</td>
+                    <td className="border border-gray-300 px-2 py-1 font-semibold">{b.guestName}</td>
+                    <td className="border border-gray-300 px-2 py-1">{b.roomType}</td>
+                    <td className="border border-gray-300 px-2 py-1 text-center tabular-nums">{b.days || 1}</td>
+                    <td className="border border-gray-300 px-2 py-1">{b.paymentStatus || "Full Paid"}</td>
+                    <td className="border border-gray-300 px-2 py-1 text-right tabular-nums">
+                      {(b.amount || 0).toLocaleString()}
+                    </td>
+                    <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">
+                      {adv.toLocaleString()}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+          <tfoot>
+            <tr className="bg-gray-100 font-black">
+              <td colSpan={6} className="border border-gray-300 px-2 py-1.5 text-right">
+                TOTAL ROOM COLLECTIONS
+              </td>
+              <td className="border border-gray-300 px-2 py-1.5 text-right tabular-nums">
+                RWF {roomCashInflow.toLocaleString()}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </PrintableSection>
+
+      {/* 3. Sauna & Wellness Detail */}
+      <PrintableSection
+        title="Sauna & Wellness Detail"
+        count={filteredSauna.length}
+        rightMeta={`Collected: RWF ${saunaRevenue.toLocaleString()}`}
+      >
+        <table className="w-full border-collapse border border-gray-300 text-[10px]">
+          <thead>
+            <tr className="bg-gray-100 text-left">
+              <th className="border border-gray-300 px-2 py-1.5 font-bold">Date / Slot</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold">Guest</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold">Session Type</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold text-center">Guests</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold">Payment</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Collected (RWF)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredSauna.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="border border-gray-300 px-2 py-3 text-center text-gray-500">
+                  No sauna sessions in this period.
+                </td>
+              </tr>
+            ) : (
+              filteredSauna.map((s, idx) => (
+                <tr key={`${s.id || "sauna"}-${idx}`} className={idx % 2 === 1 ? "bg-gray-50/50" : ""}>
+                  <td className="border border-gray-300 px-2 py-1 tabular-nums">
+                    {s.date} {s.timeSlot ? `· ${s.timeSlot}` : ""}
+                  </td>
+                  <td className="border border-gray-300 px-2 py-1 font-semibold">{s.guestName}</td>
+                  <td className="border border-gray-300 px-2 py-1">{s.sessionType}</td>
+                  <td className="border border-gray-300 px-2 py-1 text-center tabular-nums">{s.guests || 1}</td>
+                  <td className="border border-gray-300 px-2 py-1">{s.paymentStatus || "Not Yet Paid"}</td>
+                  <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">
+                    {getSaunaCollectedAmount(s).toLocaleString()}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+          <tfoot>
+            <tr className="bg-gray-100 font-black">
+              <td colSpan={5} className="border border-gray-300 px-2 py-1.5 text-right">
+                TOTAL SAUNA COLLECTED
+              </td>
+              <td className="border border-gray-300 px-2 py-1.5 text-right tabular-nums">
+                RWF {saunaRevenue.toLocaleString()}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </PrintableSection>
+
+      {/* 4. Conference & Events Detail */}
+      <PrintableSection
+        title="Conference & Events Detail"
+        count={filteredConferences.length}
+        rightMeta={`Total: RWF ${conferenceRevenue.toLocaleString()}`}
+      >
+        <table className="w-full border-collapse border border-gray-300 text-[10px]">
+          <thead>
+            <tr className="bg-gray-100 text-left">
+              <th className="border border-gray-300 px-2 py-1.5 font-bold">Date</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold">Event Type</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold">Contact</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold text-center">Guests</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold">Status</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Amount (RWF)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredConferences.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="border border-gray-300 px-2 py-3 text-center text-gray-500">
+                  No conferences in this period.
+                </td>
+              </tr>
+            ) : (
+              filteredConferences.map((cb, idx) => (
+                <tr key={`${cb.id || "conf"}-${idx}`} className={idx % 2 === 1 ? "bg-gray-50/50" : ""}>
+                  <td className="border border-gray-300 px-2 py-1 tabular-nums">{cb.date}</td>
+                  <td className="border border-gray-300 px-2 py-1 font-semibold">{cb.eventType}</td>
+                  <td className="border border-gray-300 px-2 py-1">{cb.contactName}</td>
+                  <td className="border border-gray-300 px-2 py-1 text-center tabular-nums">{cb.guests || 0}</td>
+                  <td className="border border-gray-300 px-2 py-1">{cb.status}</td>
+                  <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">
+                    {((cb as any).amount || 0).toLocaleString()}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+          <tfoot>
+            <tr className="bg-gray-100 font-black">
+              <td colSpan={5} className="border border-gray-300 px-2 py-1.5 text-right">
+                TOTAL CONFERENCES
+              </td>
+              <td className="border border-gray-300 px-2 py-1.5 text-right tabular-nums">
+                RWF {conferenceRevenue.toLocaleString()}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </PrintableSection>
+
+      {/* 5. Dining & Bar POS Entries */}
+      <PrintableSection
+        title="Dining & Bar (POS) Daily Summary"
+        count={filteredPosHistory.length}
+        rightMeta={`Total: RWF ${diningRevenue.toLocaleString()}`}
+      >
+        <table className="w-full border-collapse border border-gray-300 text-[10px]">
+          <thead>
+            <tr className="bg-gray-100 text-left">
+              <th className="border border-gray-300 px-2 py-1.5 font-bold">Date</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold">POS Period</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold text-center">Items Sold</th>
+              <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Total Sales (RWF)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredPosHistory.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="border border-gray-300 px-2 py-3 text-center text-gray-500">
+                  No POS daily reports recorded in this period.
+                </td>
+              </tr>
+            ) : (
+              filteredPosHistory.map((h, idx) => (
+                <tr key={idx} className={idx % 2 === 1 ? "bg-gray-50/50" : ""}>
+                  <td className="border border-gray-300 px-2 py-1 tabular-nums">{h.date}</td>
+                  <td className="border border-gray-300 px-2 py-1">{h.periodFrom} → {h.periodTo}</td>
+                  <td className="border border-gray-300 px-2 py-1 text-center tabular-nums">{h.totalItemsSold}</td>
+                  <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">
+                    {(h.totalSales || 0).toLocaleString()}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+          <tfoot>
+            <tr className="bg-gray-100 font-black">
+              <td colSpan={3} className="border border-gray-300 px-2 py-1.5 text-right">
+                TOTAL POS REVENUE
+              </td>
+              <td className="border border-gray-300 px-2 py-1.5 text-right tabular-nums">
+                RWF {diningRevenue.toLocaleString()}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </PrintableSection>
+
+      {/* 6. Customer Advance Deposits Ledger */}
+      {customerAdvances.length > 0 && (
+        <PrintableSection
+          title="Customer Advance Deposits (Active & Historical Folios)"
+          count={customerAdvances.length}
+          rightMeta={`Total Unconsumed Held: RWF ${totalAdvancesHeld.toLocaleString()}`}
+        >
+          <table className="w-full border-collapse border border-gray-300 text-[10px]">
+            <thead>
+              <tr className="bg-gray-100 text-left">
+                <th className="border border-gray-300 px-2 py-1.5 font-bold">Guest Name</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold">Deposit Date</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold">Method</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Total Advance</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Consumed</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Remaining</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {customerAdvances.map((adv, idx) => {
+                const rem = adv.balanceRemaining !== undefined
+                  ? adv.balanceRemaining
+                  : Math.max(0, adv.totalAmount - adv.consumedAmount);
+                return (
+                  <tr key={`${adv.id || "adv"}-${idx}`} className={idx % 2 === 1 ? "bg-gray-50/50" : ""}>
+                    <td className="border border-gray-300 px-2 py-1 font-semibold">
+                      {adv.guestName}
+                      {adv.phone ? ` (${adv.phone})` : ""}
+                    </td>
+                    <td className="border border-gray-300 px-2 py-1 tabular-nums">{adv.depositDate}</td>
+                    <td className="border border-gray-300 px-2 py-1">{adv.paymentMethod}</td>
+                    <td className="border border-gray-300 px-2 py-1 text-right tabular-nums">
+                      {adv.totalAmount.toLocaleString()}
+                    </td>
+                    <td className="border border-gray-300 px-2 py-1 text-right tabular-nums">
+                      {adv.consumedAmount.toLocaleString()}
+                    </td>
+                    <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">
+                      {rem.toLocaleString()}
+                    </td>
+                    <td className="border border-gray-300 px-2 py-1">
+                      {rem <= 0 ? "Fully Consumed" : "Active Credit"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </PrintableSection>
+      )}
+    </PrintableReportShell>
+    </>
   );
 }

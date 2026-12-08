@@ -84,9 +84,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }
 
   return (
-    <div className="min-h-screen bg-white flex flex-col md:flex-row relative">
+    <div className="min-h-screen bg-white flex flex-col md:flex-row relative print:min-h-0 print:block print:bg-white">
       {/* Background Grid Pattern */}
-      <div className="absolute top-0 right-0 w-full h-[300px] bg-[linear-gradient(to_right,#80808012_1px,transparent_1px),linear-gradient(to_bottom,#80808012_1px,transparent_1px)] bg-[size:24px_24px] pointer-events-none"></div>
+      <div className="absolute top-0 right-0 w-full h-[300px] bg-[linear-gradient(to_right,#80808012_1px,transparent_1px),linear-gradient(to_bottom,#80808012_1px,transparent_1px)] bg-[size:24px_24px] pointer-events-none print:hidden"></div>
 
       {/* Mobile Sticky Top Header with Hamburger on Left */}
       <div className="md:hidden sticky top-0 z-30 bg-black text-white border-b border-white/10 px-4 py-3 flex items-center justify-between shadow-md print:hidden">
@@ -125,7 +125,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <ControlSidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
       {/* Main Dashboard Content Wrapper */}
-      <main id="main-content" className="flex-1 w-full max-w-full px-3 py-4 sm:p-6 md:p-12 overflow-x-hidden relative z-10 flex flex-col min-h-screen">
+      <main id="main-content" className="flex-1 w-full max-w-full px-3 py-4 sm:p-6 md:p-12 overflow-x-hidden relative z-10 flex flex-col min-h-screen print:p-0 print:min-h-0 print:overflow-visible print:block">
         <div className="w-full">{children}</div>
         <footer className="mt-auto pt-6 border-t border-gray-200 flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-gray-400 font-medium print:hidden">
           <p>&copy; {new Date().getFullYear()} Hollywood Hotel Management System. All rights reserved.</p>

@@ -6,7 +6,7 @@ import { useHotel, RoomRecord, RoomStatus } from "@/context/HotelContext";
 import { ROOM_CATEGORIES, getCategoryPriceStatus, RoomCategory } from "@/lib/roomCategories";
 import { useState } from "react";
 
-const ROOM_TYPES = ["Standard Room", "Superior Room", "Deluxe Room", "Executive Suite", "Presidential Suite"];
+const ROOM_TYPES = ["Standard Room", "Superior Room", "Deluxe Room", "Executive Suite"];
 const STATUSES: RoomStatus[] = ["Available", "Occupied", "Booked", "Maintenance"];
 
 const emptyForm = { id: "", type: "Standard Room", status: "Available" as RoomStatus, housekeeper: "", price: 0 };
@@ -235,10 +235,21 @@ export default function RoomsManagementPage() {
 
                 <button
                   type="button"
+                  disabled={st.matchingRooms.length === 0}
                   onClick={() => openCategoryRateModal(cat)}
-                  className="w-full py-2.5 px-4 bg-black hover:bg-gold hover:text-black text-white text-xs font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                  title={
+                    st.matchingRooms.length === 0
+                      ? "Add a room in this category using Add Room first"
+                      : `Set nightly rate for ${cat.name}`
+                  }
+                  className={`w-full py-2.5 px-4 text-xs font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5 ${
+                    st.matchingRooms.length === 0
+                      ? "bg-gray-200 text-gray-500 cursor-not-allowed"
+                      : "bg-black hover:bg-gold hover:text-black text-white cursor-pointer"
+                  }`}
                 >
-                  <Edit2 size={13} /> Set Price Rate
+                  <Edit2 size={13} />{" "}
+                  {st.matchingRooms.length === 0 ? "Add Room First" : "Set Price Rate"}
                 </button>
               </div>
             );
@@ -471,7 +482,10 @@ export default function RoomsManagementPage() {
                     }}
                     className={`${inputClass} appearance-none`}
                   >
-                    {Array.from(new Set([...ROOM_TYPES, form.type].filter(Boolean))).map(t => (
+                    {(modal === "add"
+                      ? ROOM_TYPES
+                      : Array.from(new Set([...ROOM_TYPES, form.type].filter(Boolean)))
+                    ).map(t => (
                       <option key={t}>{t}</option>
                     ))}
                   </select>

@@ -13,6 +13,9 @@ import { useHotel } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { authFetch } from "@/lib/authFetch";
 import { getSaunaCollectedAmount, isActiveSaunaSession } from "@/lib/financeCalculations";
+import PrintableReportShell, {
+  PrintableSection,
+} from "@/components/reports/PrintableReportShell";
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -221,7 +224,7 @@ export default function CashierDashboardPage() {
   const [expandedPastEntry, setExpandedPastEntry] = useState<string | null>(null);
 
   // hotel context for service payments (e.g. sauna) & offline history
-  const { saunaBookings, updateSaunaBooking, dailySalesHistory, firebaseUser } = useHotel();
+  const { saunaBookings, updateSaunaBooking, dailySalesHistory, firebaseUser, currentUser } = useHotel();
   const [saunaUpdatingId, setSaunaUpdatingId] = useState<string | null>(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
@@ -417,7 +420,8 @@ export default function CashierDashboardPage() {
     : 1;
 
   return (
-    <div className="max-w-7xl mx-auto space-y-8 pb-16">
+    <>
+    <div className="max-w-7xl mx-auto space-y-8 pb-16 print:hidden">
       {/* ── Page Header ─────────────────────────────────────────────── */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-gray-100 pb-6">
         <div>
@@ -1175,5 +1179,147 @@ export default function CashierDashboardPage() {
         </div>
       </div>
     </div>
+
+    {/* ── Official Printed Cashier / POS Report (Hidden on Screen) ──── */}
+    {r && (
+      <PrintableReportShell
+        title={r.reportTitle || "Cashier / POS Item Sales Report"}
+        subtitle="SimbaPOS Daily Category & Item-Level Sales Breakdown"
+        periodLabel={r.date ? formatDate(r.date) : "Daily POS Report"}
+        periodRange={r.periodFrom && r.periodTo ? `${r.periodFrom} → ${r.periodTo}` : undefined}
+        preparedBy={currentUser?.displayName || currentUser?.email}
+        preparedRole={currentUser?.role}
+        signatories={["Cashier / POS Officer", "Accountant / Manager Verification"]}
+        summaryItems={[
+          {
+            label: "Total Revenue",
+            value: `RWF ${fmt(r.grandTotalAmount)}`,
+            tone: "positive",
+            note: "SimbaPOS Grand Total",
+          },
+          {
+            label: "Items Sold",
+            value: `${r.grandTotalQuantity} units`,
+            tone: "neutral",
+            note: `${allSales.length} distinct item(s)`,
+          },
+          {
+            label: "Average / Item",
+            value: `RWF ${r.grandTotalQuantity > 0 ? fmt(r.grandTotalAmount / r.grandTotalQuantity) : "0"}`,
+            tone: "neutral",
+            note: "Per unit sold",
+          },
+        ]}
+      >
+        {(selectedCategory !== "all" || searchQuery.trim() !== "") && (
+          <div className="border border-amber-400 bg-amber-50/70 rounded px-3 py-1.5 text-[10px]">
+            <span className="font-bold">Active Filter Applied: </span>
+            {selectedCategory !== "all" && <span>Category = {selectedCategory}</span>}
+            {selectedCategory !== "all" && searchQuery.trim() !== "" && <span> · </span>}
+            {searchQuery.trim() !== "" && <span>Search = &ldquo;{searchQuery.trim()}&rdquo;</span>}
+            <span> ({filteredSales.length} of {allSales.length} items shown)</span>
+          </div>
+        )}
+
+        {/* 1. Category Breakdown Table */}
+        {r.groupSalesByAmount && r.groupSalesByAmount.length > 0 && (
+          <PrintableSection
+            title="Category Breakdown"
+            count={r.groupSalesByAmount.length}
+            rightMeta={`Total: RWF ${fmt(r.grandTotalAmount)}`}
+          >
+            <table className="w-full border-collapse border border-gray-300 text-[10px]">
+              <thead>
+                <tr className="bg-gray-100 text-left">
+                  <th className="border border-gray-300 px-2 py-1.5 font-bold">Category</th>
+                  <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Share</th>
+                  <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Revenue (RWF)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {r.groupSalesByAmount.map((cat: any, i: number) => (
+                  <tr key={cat.category + i} className={i % 2 === 1 ? "bg-gray-50/50" : ""}>
+                    <td className="border border-gray-300 px-2 py-1 font-semibold">{cat.category}</td>
+                    <td className="border border-gray-300 px-2 py-1 text-right tabular-nums">{cat.percent}</td>
+                    <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">
+                      {fmt(cat.value)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="bg-gray-100 font-black">
+                  <td className="border border-gray-300 px-2 py-1.5">TOTAL POS REVENUE</td>
+                  <td className="border border-gray-300 px-2 py-1.5 text-right">100%</td>
+                  <td className="border border-gray-300 px-2 py-1.5 text-right tabular-nums">
+                    RWF {fmt(r.grandTotalAmount)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </PrintableSection>
+        )}
+
+        {/* 2. Complete Item-Level Sales Table */}
+        <PrintableSection
+          title="Item-Level Sales Detail"
+          count={filteredSales.length}
+          rightMeta={`Filtered Total: RWF ${fmt(filteredSales.reduce((s: number, it: any) => s + (it.amount || 0), 0))}`}
+        >
+          <table className="w-full border-collapse border border-gray-300 text-[10px]">
+            <thead>
+              <tr className="bg-gray-100 text-left">
+                <th className="border border-gray-300 px-2 py-1.5 font-bold w-10">#</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold">Item Name</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold text-center w-20">Qty</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold text-right w-20">% Sales</th>
+                <th className="border border-gray-300 px-2 py-1.5 font-bold text-right w-28">Revenue (RWF)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredSales.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="border border-gray-300 px-2 py-3 text-center text-gray-500">
+                    No items match the current filter.
+                  </td>
+                </tr>
+              ) : (
+                filteredSales.map((item: any, i: number) => {
+                  const pctOfTotal = r.grandTotalAmount > 0
+                    ? ((item.amount / r.grandTotalAmount) * 100).toFixed(1)
+                    : "0.0";
+                  return (
+                    <tr key={item.item + i} className={i % 2 === 1 ? "bg-gray-50/50" : ""}>
+                      <td className="border border-gray-300 px-2 py-1 tabular-nums text-gray-600">{i + 1}</td>
+                      <td className="border border-gray-300 px-2 py-1 font-semibold">{item.item}</td>
+                      <td className="border border-gray-300 px-2 py-1 text-center tabular-nums">{item.quantity}</td>
+                      <td className="border border-gray-300 px-2 py-1 text-right tabular-nums">{pctOfTotal}%</td>
+                      <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">
+                        {fmt(item.amount)}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+            <tfoot>
+              <tr className="bg-gray-100 font-black">
+                <td colSpan={2} className="border border-gray-300 px-2 py-1.5 text-right">
+                  {selectedCategory !== "all" || searchQuery.trim() !== "" ? "FILTERED SUBTOTAL" : "GRAND TOTAL"}
+                </td>
+                <td className="border border-gray-300 px-2 py-1.5 text-center tabular-nums">
+                  {filteredSales.reduce((s: number, it: any) => s + (it.quantity || 0), 0)}
+                </td>
+                <td className="border border-gray-300 px-2 py-1.5 text-right">—</td>
+                <td className="border border-gray-300 px-2 py-1.5 text-right tabular-nums">
+                  RWF {fmt(filteredSales.reduce((s: number, it: any) => s + (it.amount || 0), 0))}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </PrintableSection>
+      </PrintableReportShell>
+    )}
+    </>
   );
 }

@@ -9,6 +9,7 @@ import {
   withSheetRetry,
 } from '@/lib/googleSheets';
 import { getOptionalStaff, requireStaff } from '@/lib/apiAuth';
+import { sortRecentFirst } from '@/lib/sortRecent';
 
 export const dynamic = 'force-dynamic';
 
@@ -104,25 +105,28 @@ export async function GET(req: Request) {
   try {
     const sheet = await getSaunaSheet();
     const rows = await getSheetRows(sheet, { useCache: true });
-    const bookings = rows
-      .map((row: any) => ({
-        id: row.get('BookingID') || '',
-        guestName: row.get('GuestName') || '',
-        phone: unsanitizeSheetText(row.get('Phone')),
-        date: row.get('Date') || '',
-        timeSlot: row.get('TimeSlot') || '',
-        guests: parseInt(row.get('Guests') || '1', 10) || 1,
-        sessionType: row.get('SessionType') || 'Traditional Dry Sauna',
-        status: (row.get('Status') || 'Pending') as 'Pending' | 'Confirmed' | 'Completed' | 'Cancelled',
-        price: parseFloat(row.get('Price') || '0') || 0,
-        amount: parseFloat(row.get('Amount') || '0') || 0,
-        paymentMethod: row.get('PaymentMethod') || 'Cash',
-        paymentStatus: (row.get('PaymentStatus') || 'Not Yet Paid') as 'Full Paid' | 'Partially Paid' | 'Not Yet Paid',
-        notes: row.get('Notes') || '',
-        roomNumber: row.get('RoomNumber') || '',
-        createdAt: row.get('CreatedAt') || '',
-      }))
-      .filter((b: any) => b.id);
+    const bookings = sortRecentFirst(
+      rows
+        .map((row: any) => ({
+          id: row.get('BookingID') || '',
+          guestName: row.get('GuestName') || '',
+          phone: unsanitizeSheetText(row.get('Phone')),
+          date: row.get('Date') || '',
+          timeSlot: row.get('TimeSlot') || '',
+          guests: parseInt(row.get('Guests') || '1', 10) || 1,
+          sessionType: row.get('SessionType') || 'Traditional Dry Sauna',
+          status: (row.get('Status') || 'Pending') as 'Pending' | 'Confirmed' | 'Completed' | 'Cancelled',
+          price: parseFloat(row.get('Price') || '0') || 0,
+          amount: parseFloat(row.get('Amount') || '0') || 0,
+          paymentMethod: row.get('PaymentMethod') || 'Cash',
+          paymentStatus: (row.get('PaymentStatus') || 'Not Yet Paid') as 'Full Paid' | 'Partially Paid' | 'Not Yet Paid',
+          notes: row.get('Notes') || '',
+          roomNumber: row.get('RoomNumber') || '',
+          createdAt: row.get('CreatedAt') || '',
+        }))
+        .filter((b: any) => b.id)
+        .reverse()
+    );
 
     return NextResponse.json({ success: true, bookings });
   } catch (e: any) {
