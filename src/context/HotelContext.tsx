@@ -61,6 +61,9 @@ export interface Booking {
   advancePaid?: number;
   advanceDate?: string;
   consumedAmount?: number;
+  guestCount?: number;
+  specialRequests?: string;
+  source?: "public_booking" | "dashboard";
   createdAt?: string;
 }
 

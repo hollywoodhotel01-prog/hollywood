@@ -203,9 +203,12 @@ function BookingCheckoutContent() {
       checkIn: formData.checkIn,
       checkOut: formData.checkOut,
       phone: formData.phone.trim(),
+      guestCount: formData.guestCount,
+      specialRequests: formData.specialRequests.trim() || undefined,
       paymentMethod: formData.paymentMethod,
       paymentStatus: "Not Yet Paid",
       status: "Pending",
+      source: "public_booking",
     });
     setConfirmedBooking(newBooking);
     window.scrollTo({ top: 0, behavior: "smooth" });

@@ -9,6 +9,7 @@ import {
   withSheetRetry,
 } from '@/lib/googleSheets';
 import { getOptionalStaff, requireStaff } from '@/lib/apiAuth';
+import { sendBookingNotificationEmail } from '@/lib/email';
 import { sortRecentFirst } from '@/lib/sortRecent';
 
 export async function GET(req: Request) {
@@ -126,7 +127,32 @@ export async function POST(req: Request) {
       })
     );
     invalidateSheetCache('Bookings');
-    return NextResponse.json({ success: true, id: bookingId });
+
+    const isPublicBooking = body.source === 'public_booking' || !staff;
+    let emailSent = false;
+    if (isPublicBooking) {
+      try {
+        const emailResult = await sendBookingNotificationEmail({
+          id: bookingId,
+          guestName: String(body.guestName),
+          phone: body.phone ? String(body.phone) : undefined,
+          roomType: String(body.roomType),
+          numberOfRooms: Math.max(1, parseInt(String(body.numberOfRooms ?? 1), 10) || 1),
+          guestCount: body.guestCount ? Number(body.guestCount) : undefined,
+          checkIn: String(body.checkIn || ''),
+          checkOut: String(body.checkOut || ''),
+          days,
+          amount,
+          paymentMethod: String(body.paymentMethod || 'Pay on Arrival'),
+          specialRequests: body.specialRequests ? String(body.specialRequests) : undefined,
+        });
+        emailSent = emailResult.sent;
+      } catch (emailErr) {
+        console.error('Failed to send booking notification email:', emailErr);
+      }
+    }
+
+    return NextResponse.json({ success: true, id: bookingId, emailSent });
   } catch (e: any) {
     return NextResponse.json({ success: false, error: e.message }, { status: 500 });
   }

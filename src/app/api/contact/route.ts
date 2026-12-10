@@ -1,20 +1,13 @@
 import { NextResponse } from 'next/server';
-import { Resend } from 'resend';
+import {
+  escapeHtml,
+  getHotelNotificationEmail,
+  getResendClient,
+  HOTEL_SENDER_FROM,
+  stripHeaderBreaks,
+} from '@/lib/email';
 
 export const dynamic = 'force-dynamic';
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function stripHeaderBreaks(value: string): string {
-  return value.replace(/[\r\n]+/g, ' ').trim();
-}
 
 export async function POST(req: Request) {
   try {
@@ -39,24 +32,22 @@ export async function POST(req: Request) {
       );
     }
 
-    const apiKey = process.env.RESEND_API_KEY;
-    if (!apiKey) {
-      console.error('RESEND_API_KEY environment variable is not configured.');
+    const resend = getResendClient();
+    if (!resend) {
       return NextResponse.json(
         { success: false, error: 'Email service is not configured.' },
         { status: 503 }
       );
     }
-    const resend = new Resend(apiKey);
 
-    const recipient = process.env.CONTACT_NOTIFICATION_EMAIL || 'hollywoodhotel01@gmail.com';
+    const recipient = getHotelNotificationEmail();
     const safeName = escapeHtml(cleanName);
     const safeEmail = escapeHtml(cleanEmail);
     const safePhone = escapeHtml(cleanPhone);
     const safeMessage = escapeHtml(cleanMessage);
 
     const { data, error } = await resend.emails.send({
-      from: 'Hollywood Hotel <onboarding@resend.dev>',
+      from: HOTEL_SENDER_FROM,
       to: recipient,
       replyTo: cleanEmail,
       subject: `New Message from Website: ${cleanName}`,
