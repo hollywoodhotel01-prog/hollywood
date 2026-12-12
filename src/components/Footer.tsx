@@ -25,7 +25,7 @@ export default function Footer({ lang, dict }: { lang: string; dict: FooterNavDi
   }
 
   return (
-    <footer className="bg-[#0D0D0B] text-[#FAF8F4] border-t border-white/10">
+    <footer className="bg-[#0D0D0B] text-[#FAF8F4] border-t border-white/10 print:hidden">
       <div className="max-w-7xl mx-auto px-5 sm:px-8 lg:px-10 pt-14 sm:pt-20 pb-10 sm:pb-12">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-10 md:gap-12 pb-12 sm:pb-16 border-b border-white/10">
           {/* Brand */}

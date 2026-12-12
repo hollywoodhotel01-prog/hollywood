@@ -42,6 +42,7 @@ export async function GET(req: Request) {
       return {
         id: uniqueId,
         guestName: row.get('GuestName'),
+        email: unsanitizeSheetText(row.get('Email') || ''),
         phone: unsanitizeSheetText(row.get('Phone')),
         roomType: row.get('RoomType'),
         numberOfRooms: parseInt(row.get('NumberOfRooms') || '1', 10),
@@ -80,7 +81,7 @@ export async function POST(req: Request) {
 
     const sheet = await getSheet('Bookings');
     await loadSheetHeaderRow(sheet);
-    const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount', 'Phone', 'CreatedAt'].filter(h => !sheet.headerValues.includes(h));
+    const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount', 'Phone', 'Email', 'CreatedAt'].filter(h => !sheet.headerValues.includes(h));
     if (needed.length > 0) {
       await withSheetRetry(() => sheet.setHeaderRow([...sheet.headerValues, ...needed]));
       invalidateSheetCache('Bookings');
@@ -108,6 +109,7 @@ export async function POST(req: Request) {
       sheet.addRow({
         BookingID: bookingId,
         GuestName: body.guestName,
+        Email: sanitizeSheetText(body.email || ''),
         Phone: sanitizeSheetText(body.phone || ''),
         RoomType: body.roomType,
         NumberOfRooms: body.numberOfRooms || 1,
@@ -132,9 +134,30 @@ export async function POST(req: Request) {
     let emailSent = false;
     if (isPublicBooking) {
       try {
+        let validProof:
+          | { filename: string; contentType?: string; contentBase64: string }
+          | undefined;
+        if (
+          body.paymentProof &&
+          typeof body.paymentProof.filename === 'string' &&
+          typeof body.paymentProof.contentBase64 === 'string' &&
+          body.paymentProof.contentBase64.length > 0 &&
+          body.paymentProof.contentBase64.length <= 7_500_000
+        ) {
+          validProof = {
+            filename: body.paymentProof.filename,
+            contentType:
+              typeof body.paymentProof.contentType === 'string'
+                ? body.paymentProof.contentType
+                : undefined,
+            contentBase64: body.paymentProof.contentBase64,
+          };
+        }
+
         const emailResult = await sendBookingNotificationEmail({
           id: bookingId,
           guestName: String(body.guestName),
+          email: body.email ? String(body.email) : undefined,
           phone: body.phone ? String(body.phone) : undefined,
           roomType: String(body.roomType),
           numberOfRooms: Math.max(1, parseInt(String(body.numberOfRooms ?? 1), 10) || 1),
@@ -145,6 +168,7 @@ export async function POST(req: Request) {
           amount,
           paymentMethod: String(body.paymentMethod || 'Pay on Arrival'),
           specialRequests: body.specialRequests ? String(body.specialRequests) : undefined,
+          paymentProof: validProof,
         });
         emailSent = emailResult.sent;
       } catch (emailErr) {
@@ -166,7 +190,7 @@ export async function PUT(req: Request) {
     const body = await req.json();
     const sheet = await getSheet('Bookings');
     await loadSheetHeaderRow(sheet);
-    const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount', 'Phone', 'CreatedAt'].filter(h => !sheet.headerValues.includes(h));
+    const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount', 'Phone', 'Email', 'CreatedAt'].filter(h => !sheet.headerValues.includes(h));
     if (needed.length > 0) {
       await withSheetRetry(() => sheet.setHeaderRow([...sheet.headerValues, ...needed]));
       invalidateSheetCache('Bookings');
@@ -176,6 +200,7 @@ export async function PUT(req: Request) {
     
     if (rowToUpdate) {
       if (body.status) rowToUpdate.set('Status', body.status);
+      if (body.email !== undefined) rowToUpdate.set('Email', sanitizeSheetText(body.email));
       if (body.phone !== undefined) rowToUpdate.set('Phone', sanitizeSheetText(body.phone));
       if (body.numberOfRooms !== undefined) rowToUpdate.set('NumberOfRooms', body.numberOfRooms);
       if (body.amount !== undefined) rowToUpdate.set('Amount', body.amount);

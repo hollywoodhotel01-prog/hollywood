@@ -58,7 +58,7 @@ export async function GET(req: Request) {
           guests: parseInt(row.get('Guests') || '0', 10) || 0,
           date: row.get('Date') || '',
           requirements: row.get('Requirements') || '',
-          status: (row.get('Status') || 'Pending') as 'Pending' | 'Confirmed' | 'Declined',
+          status: (row.get('Status') || 'Pending') as 'Pending' | 'Confirmed' | 'Completed' | 'Declined',
           paymentMethod: row.get('PaymentMethod') || 'Cash',
           paymentStatus: row.get('PaymentStatus') || 'Not Yet Paid',
           amount: parseFloat(row.get('Amount') || '0') || 0,

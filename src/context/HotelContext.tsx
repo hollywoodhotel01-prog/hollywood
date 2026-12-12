@@ -41,7 +41,7 @@ export const STAFF_ROSTER: Record<string, { role: UserRole; displayName?: string
   "accounts@hollywoodhotel.rw": { role: "accountant", displayName: "Grace Mutua (Accountant)" },
 };
 
-export type BookingStatus = "Confirmed" | "Pending" | "Cancelled";
+export type BookingStatus = "Confirmed" | "Pending" | "Completed" | "Cancelled";
 
 export interface Booking {
   id: string;
@@ -57,7 +57,9 @@ export interface Booking {
   amount: number;
   paymentMethod?: string;
   paymentStatus?: "Full Paid" | "Partially Paid" | "Not Yet Paid";
+  email?: string;
   phone?: string;
+  paymentProofName?: string;
   advancePaid?: number;
   advanceDate?: string;
   consumedAmount?: number;
@@ -88,7 +90,7 @@ export interface ConferenceBooking {
   guests: number;
   date: string;
   requirements: string;
-  status: "Pending" | "Confirmed" | "Declined";
+  status: "Pending" | "Confirmed" | "Completed" | "Declined";
   amount?: number;
   paymentMethod?: string;
   paymentStatus?: "Full Paid" | "Partially Paid" | "Not Yet Paid";
@@ -216,10 +218,27 @@ interface HotelContextType {
   deleteStaffUser: (uid: string, email?: string) => Promise<void>;
   demoAccounts: { email: string; password: string; role: UserRole }[];
   bookings: Booking[];
-  addBooking: (booking: Omit<Booking, "id" | "status" | "amount"> & { amount?: number, paymentMethod?: string, price?: number, days?: number, discount?: number, status?: BookingStatus, phone?: string }) => Booking;
+  addBooking: (
+    booking: Omit<Booking, "id" | "status" | "amount"> & {
+      amount?: number;
+      paymentMethod?: string;
+      price?: number;
+      days?: number;
+      discount?: number;
+      status?: BookingStatus;
+      email?: string;
+      phone?: string;
+      paymentProof?: {
+        filename: string;
+        contentType: string;
+        contentBase64: string;
+      };
+    }
+  ) => Booking;
   updateBooking: (id: string, updates: Partial<Booking>) => void;
+  deleteBooking: (id: string) => Promise<void>;
   conferenceBookings: ConferenceBooking[];
-  addConferenceBooking: (booking: Omit<ConferenceBooking, "id" | "status"> & { status?: "Pending" | "Confirmed" | "Declined" }) => Promise<ConferenceBooking>;
+  addConferenceBooking: (booking: Omit<ConferenceBooking, "id" | "status"> & { status?: "Pending" | "Confirmed" | "Completed" | "Declined" }) => Promise<ConferenceBooking>;
   updateConferenceBooking: (id: string, updates: Partial<ConferenceBooking>) => Promise<void>;
   deleteConferenceBooking: (id: string) => Promise<void>;
   inHouseGuests: InHouseGuest[];
@@ -795,10 +814,16 @@ export function HotelProvider({ children }: { children: ReactNode }) {
       days?: number;
       discount?: number;
       status?: BookingStatus;
+      email?: string;
       phone?: string;
       advancePaid?: number;
       advanceDate?: string;
       consumedAmount?: number;
+      paymentProof?: {
+        filename: string;
+        contentType: string;
+        contentBase64: string;
+      };
     }
   ): Booking => {
     const d1 = new Date(bookingData.checkIn);
@@ -836,8 +861,10 @@ export function HotelProvider({ children }: { children: ReactNode }) {
       generatedId = `HH-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}${Math.floor(Math.random() * 1000).toString().padStart(3, "0")}`;
     }
 
+    const { paymentProof, ...bookingFields } = bookingData;
+
     const newBooking: Booking = {
-      ...bookingData,
+      ...bookingFields,
       numberOfRooms: roomsCount,
       price: pricePerNight,
       days,
@@ -848,20 +875,22 @@ export function HotelProvider({ children }: { children: ReactNode }) {
       advancePaid,
       advanceDate,
       consumedAmount: bookingData.consumedAmount || 0,
+      paymentProofName: paymentProof?.filename || bookingData.paymentProofName,
       createdAt: new Date().toISOString(),
     };
 
     // 1. Update React State
     setBookings((prev) => [newBooking, ...prev]);
 
-    // 2. Persist locally to IndexedDB
+    // 2. Persist locally to IndexedDB (without heavy base64 attachment)
     putItemToStore(STORES.BOOKINGS, newBooking).catch(console.error);
 
     // 3. Queue into Sync Engine (syncs immediately if Wi-Fi connected, or when online)
+    const apiPayload = paymentProof ? { ...newBooking, paymentProof } : newBooking;
     syncEngine.queueMutation(
       "/api/bookings",
       "POST",
-      newBooking,
+      apiPayload,
       `Add booking for ${newBooking.guestName} (${newBooking.roomType})`
     ).catch(console.error);
 
@@ -883,8 +912,19 @@ export function HotelProvider({ children }: { children: ReactNode }) {
     ).catch(console.error);
   };
 
+  const deleteBooking = async (id: string) => {
+    setBookings((prev) => prev.filter((b) => b.id !== id));
+    await deleteItemFromStore(STORES.BOOKINGS, id);
+    syncEngine.queueMutation(
+      `/api/bookings?id=${encodeURIComponent(id)}`,
+      "DELETE",
+      null,
+      `Delete booking ${id}`
+    ).catch(console.error);
+  };
+
   const addConferenceBooking = async (
-    booking: Omit<ConferenceBooking, "id" | "status"> & { status?: "Pending" | "Confirmed" | "Declined" }
+    booking: Omit<ConferenceBooking, "id" | "status"> & { status?: "Pending" | "Confirmed" | "Completed" | "Declined" }
   ): Promise<ConferenceBooking> => {
     const savedBooking: ConferenceBooking = {
       ...booking,
@@ -1017,6 +1057,23 @@ export function HotelProvider({ children }: { children: ReactNode }) {
     deleteItemFromStore(STORES.GUESTS, id).catch(console.error);
 
     if (guest) {
+      const guestNameLower = guest.fullName.toLowerCase().trim();
+      const matchedBooking =
+        bookings.find(
+          (b) =>
+            b.status === "Confirmed" &&
+            b.guestName.toLowerCase().trim() === guestNameLower &&
+            b.checkIn === guest.checkIn
+        ) ||
+        bookings.find(
+          (b) =>
+            b.status === "Confirmed" &&
+            b.guestName.toLowerCase().trim() === guestNameLower
+        );
+      if (matchedBooking) {
+        updateBooking(matchedBooking.id, { status: "Completed" });
+      }
+
       const existingRoom = roomsData.find((r) => r.id === guest.roomAssigned);
       setRoomsData((prev) =>
         prev.map((r) => (r.id === guest.roomAssigned ? { ...r, status: "Available" } : r))
@@ -1238,6 +1295,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         bookings,
         addBooking,
         updateBooking,
+        deleteBooking,
         conferenceBookings,
         addConferenceBooking,
         updateConferenceBooking,

@@ -21,6 +21,7 @@ import {
   shiftIsoDate,
 } from "@/lib/dateFilters";
 import ReportDateFilterBar from "@/components/ReportDateFilterBar";
+import PendingBookingsHub from "@/components/PendingBookingsHub";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Users, Calendar, CheckCircle, DollarSign,
@@ -268,7 +269,7 @@ export default function AdminDashboardPage() {
   const bookedRooms = roomsData.filter(r => r.status === "Booked").length;
   const maintenanceRooms = roomsData.filter(r => r.status === "Maintenance").length;
   const totalConferences = conferenceBookings.length;
-  const confirmedConf = conferenceBookings.filter(b => b.status === "Confirmed").length;
+  const confirmedConf = conferenceBookings.filter(b => b.status === "Confirmed" || b.status === "Completed").length;
   const pendingConf = conferenceBookings.filter(b => b.status === "Pending").length;
   const occupancyRate = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0;
 
@@ -391,7 +392,7 @@ export default function AdminDashboardPage() {
         balance: getSaunaEarnedAmount(s) - getSaunaCollectedAmount(s),
       })),
     ...filteredConfBookings
-      .filter((c) => c.status === "Confirmed" && Math.max(0, ((c as any).amount || 0) - getEventCollectedAmount(c)) > 0)
+      .filter((c) => (c.status === "Confirmed" || c.status === "Completed") && Math.max(0, ((c as any).amount || 0) - getEventCollectedAmount(c)) > 0)
       .map((c) => ({
         id: `unpaid-event-${c.id}`,
         date: extractIsoDate(c.date) || c.date,
@@ -495,6 +496,9 @@ export default function AdminDashboardPage() {
           </motion.div>
         ))}
       </div>
+
+      {/* Pending Bookings Hub (Rooms, Conference, Sauna from Bookings) */}
+      <PendingBookingsHub className="mb-8 sm:mb-10" />
 
       {/* Revenue Breakdown & Sources (Where Collected Revenue Comes From) */}
       <div className="mb-8 sm:mb-12 space-y-4">

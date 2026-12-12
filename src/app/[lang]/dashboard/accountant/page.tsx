@@ -75,7 +75,7 @@ export default function AccountantDashboardPage() {
     .filter(a => a.status === "Active")
     .reduce((s, a) => s + (a.balanceRemaining !== undefined ? a.balanceRemaining : Math.max(0, a.totalAmount - a.consumedAmount)), 0)
     + bookings
-      .filter(b => b.status !== "Cancelled")
+      .filter(b => b.status !== "Cancelled" && b.status !== "Completed")
       .reduce((s, b) => {
         const adv = getBookingCollectedAmount(b);
         const consumed = b.consumedAmount || 0;
@@ -182,7 +182,7 @@ export default function AccountantDashboardPage() {
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {filteredBookings.map((b, idx) => {
-                  const adv = b.advancePaid !== undefined ? b.advancePaid : (b.paymentStatus === "Full Paid" ? b.amount : 0);
+                  const adv = getBookingCollectedAmount(b);
                   return (
                     <tr key={`${b.id}-${idx}`} className="hover:bg-gold/5 transition-colors">
                       <td className="px-6 py-4 font-bold text-gray-500 text-xs">
@@ -192,7 +192,11 @@ export default function AccountantDashboardPage() {
                       <td className="px-6 py-4 font-bold text-gray-800">
                         {b.guestName}
                         <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold block w-fit mt-0.5 ${
-                          b.paymentStatus === "Full Paid" ? "bg-green-100 text-green-700" : "bg-orange-100 text-orange-700"
+                          b.paymentStatus === "Full Paid"
+                            ? "bg-green-100 text-green-700"
+                            : b.paymentStatus === "Partially Paid"
+                            ? "bg-orange-100 text-orange-700"
+                            : "bg-red-100 text-red-700"
                         }`}>
                           {b.paymentStatus || "Full Paid"}
                         </span>
@@ -230,16 +234,26 @@ export default function AccountantDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filteredSauna.map((s, idx) => (
+                {filteredSauna.map((s, idx) => {
+                  const collected = getSaunaCollectedAmount(s);
+                  return (
                   <tr key={`${s.id || "sauna"}-${idx}`} className="hover:bg-gold/5 transition-colors">
                     <td className="px-6 py-4 font-bold text-gray-500 text-xs">{s.date}</td>
                     <td className="px-6 py-4 font-bold text-gray-800">
                       {s.guestName}
                       <span className="text-xs font-normal text-gray-400 block">{s.sessionType} ({s.guests}p)</span>
                     </td>
-                    <td className="px-6 py-4 font-black text-green-600 text-right">+RWF {(s.amount || 0).toLocaleString()}</td>
+                    <td className="px-6 py-4 text-right">
+                      <span className="font-black text-green-600 block">+RWF {collected.toLocaleString()}</span>
+                      {collected !== (s.amount || 0) && (
+                        <span className="text-[10px] text-gray-400">
+                          Total: RWF {(s.amount || 0).toLocaleString()} ({s.paymentStatus || "Not Yet Paid"})
+                        </span>
+                      )}
+                    </td>
                   </tr>
-                ))}
+                  );
+                })}
                 {filteredSauna.length === 0 && (
                   <tr>
                     <td colSpan={3} className="px-6 py-8 text-center text-gray-400 font-medium">No sauna sessions in this period.</td>
@@ -266,16 +280,27 @@ export default function AccountantDashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filteredConferences.map((cb, idx) => (
+                {filteredConferences.map((cb, idx) => {
+                  const collected = getEventCollectedAmount(cb);
+                  const totalAmt = Number(cb.amount) || 0;
+                  return (
                   <tr key={`${cb.id || "conf"}-${idx}`} className="hover:bg-gold/5 transition-colors">
                     <td className="px-6 py-4 font-bold text-gray-500 text-xs">{cb.date}</td>
                     <td className="px-6 py-4 font-bold text-gray-800">
                       {cb.eventType}
                       <span className="text-xs font-normal text-gray-400 block">{cb.contactName}</span>
                     </td>
-                    <td className="px-6 py-4 font-black text-blue-600 text-right">RWF {((cb as any).amount || 0).toLocaleString()}</td>
+                    <td className="px-6 py-4 text-right">
+                      <span className="font-black text-blue-600 block">+RWF {collected.toLocaleString()}</span>
+                      {collected !== totalAmt && (
+                        <span className="text-[10px] text-gray-400">
+                          Total: RWF {totalAmt.toLocaleString()} ({cb.paymentStatus || "Not Yet Paid"})
+                        </span>
+                      )}
+                    </td>
                   </tr>
-                ))}
+                  );
+                })}
                 {filteredConferences.length === 0 && (
                   <tr>
                     <td colSpan={3} className="px-6 py-8 text-center text-gray-400 font-medium">No conferences in this period.</td>
@@ -451,7 +476,7 @@ export default function AccountantDashboardPage() {
               </tr>
             ) : (
               filteredBookings.map((b, idx) => {
-                const adv = b.advancePaid !== undefined ? b.advancePaid : (b.paymentStatus === "Full Paid" ? b.amount : 0);
+                const adv = getBookingCollectedAmount(b);
                 return (
                   <tr key={`${b.id}-${idx}`} className={idx % 2 === 1 ? "bg-gray-50/50" : ""}>
                     <td className="border border-gray-300 px-2 py-1 tabular-nums">{b.advanceDate || b.checkIn}</td>
@@ -570,7 +595,7 @@ export default function AccountantDashboardPage() {
                   <td className="border border-gray-300 px-2 py-1 text-center tabular-nums">{cb.guests || 0}</td>
                   <td className="border border-gray-300 px-2 py-1">{cb.status}</td>
                   <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">
-                    {((cb as any).amount || 0).toLocaleString()}
+                    {getEventCollectedAmount(cb).toLocaleString()}
                   </td>
                 </tr>
               ))

@@ -6,6 +6,7 @@ import type {
 } from "@/context/HotelContext";
 import { extractIsoDate } from "@/lib/dateFilters";
 import {
+  getBookingCollectedAmount,
   getSaunaCollectedAmount,
   getSaunaEarnedAmount,
   isActiveSaunaSession,
@@ -108,12 +109,12 @@ export function buildMonthlyBookingReport(params: {
     );
     const guests = Math.max(1, matchedGuest?.guestCount || b.numberOfRooms || 1);
     const totalValue = Math.max(0, Number(b.amount) || 0);
-    const moneyBrought =
-      b.advancePaid !== undefined
-        ? Math.max(0, Number(b.advancePaid) || 0)
-        : b.paymentStatus === "Full Paid"
-        ? totalValue
-        : 0;
+    const moneyBrought = getBookingCollectedAmount({
+      status: b.status,
+      paymentStatus: b.paymentStatus,
+      amount: totalValue,
+      advancePaid: b.advancePaid,
+    });
 
     roomCount += 1;
     roomGuests += guests;

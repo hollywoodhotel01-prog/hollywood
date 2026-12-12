@@ -126,16 +126,10 @@ export default function ReportsDashboardPage() {
       (b) =>
         b.status !== "Cancelled" &&
         !invoicedBookingIds.has(b.id) &&
-        (isDateMatch(b.advanceDate || b.checkIn) || isDateMatch(b.checkIn))
+        isDateMatch(b.advanceDate || b.checkIn)
     )
     .forEach((b) => {
-      const adv =
-        b.advancePaid !== undefined
-          ? b.advancePaid
-          : b.paymentStatus === "Full Paid"
-          ? b.amount
-          : 0;
-      const amt = Math.max(0, adv);
+      const amt = getBookingCollectedAmount(b);
       if (amt > 0) {
         detailedRevenueRows.push({
           date: (b.advanceDate || b.checkIn || "").slice(0, 10),
@@ -160,15 +154,18 @@ export default function ReportsDashboardPage() {
     });
 
   (conferenceBookings || [])
-    .filter((c) => c.status !== "Declined" && isDateMatch(c.date) && ((c as any).amount || 0) > 0)
+    .filter((c) => c.status !== "Declined" && isDateMatch(c.date))
     .forEach((c) => {
-      detailedRevenueRows.push({
-        date: (c.date || "").slice(0, 10),
-        stream: "Conference & Events",
-        description: `${c.eventType} · ${c.contactName} (${c.guests || 0} guests)`,
-        reference: c.id,
-        amount: (c as any).amount || 0,
-      });
+      const collected = getEventCollectedAmount(c);
+      if (collected > 0) {
+        detailedRevenueRows.push({
+          date: (c.date || "").slice(0, 10),
+          stream: "Conference & Events",
+          description: `${c.eventType} · ${c.contactName} (${c.guests || 0} guests · ${c.paymentStatus || "Paid"})`,
+          reference: c.id,
+          amount: collected,
+        });
+      }
     });
 
   saunaBookings

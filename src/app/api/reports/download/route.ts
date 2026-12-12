@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSheet, getSheetRows } from '@/lib/googleSheets';
 import { requireStaff } from '@/lib/apiAuth';
-import { getSaunaCollectedAmount, isActiveSaunaSession } from '@/lib/financeCalculations';
+import { getBookingCollectedAmount, getEventCollectedAmount, getSaunaCollectedAmount, isActiveSaunaSession } from '@/lib/financeCalculations';
 
 function csvCell(value: unknown): string {
   const str = String(value ?? '');
@@ -51,15 +51,26 @@ export async function GET(req: Request) {
     // CSV Header
     let csv = "Date,Type,Category/Source,Description,Amount (RWF)\n";
 
-    // Bookings (Revenues / Advances)
+    // Bookings (Revenues / Advances - actually collected)
     bookingsRows.forEach((row: any) => {
-      if (row.get('Status') !== 'Cancelled') {
-        const checkIn = row.get('CheckInDate') || row.get('CheckIn') || '';
+      const status = row.get('Status') || '';
+      if (status !== 'Cancelled') {
+        const checkIn = row.get('AdvanceDate') || row.get('CheckInDate') || row.get('CheckIn') || '';
         const roomType = row.get('RoomType') || '';
         const guestName = row.get('GuestName') || '';
-        const amount = row.get('Amount') || '0';
-        const adv = row.get('AdvancePaid') || (row.get('PaymentStatus') === 'Full Paid' ? amount : '0');
-        csv += csvRow([checkIn, 'Revenue', 'Room Booking', `${roomType} - ${guestName} (Advance: RWF ${adv})`, amount]);
+        const paymentStatus = row.get('PaymentStatus') || 'Full Paid';
+        const amount = parseFloat(row.get('Amount') || '0') || 0;
+        const rawAdv = row.get('AdvancePaid');
+        const advancePaid = rawAdv !== undefined && rawAdv !== '' ? (parseFloat(rawAdv) || 0) : undefined;
+        const collected = getBookingCollectedAmount({
+          status,
+          paymentStatus,
+          amount,
+          advancePaid,
+        });
+        if (collected > 0) {
+          csv += csvRow([checkIn, 'Revenue', 'Room Booking', `${roomType} - ${guestName} (${status}, ${paymentStatus})`, collected]);
+        }
       }
     });
 
@@ -92,14 +103,23 @@ export async function GET(req: Request) {
       }
     });
 
-    // Conferences (Revenues)
+    // Conferences (Revenues - Confirmed & Completed, paid/partially paid)
     eventsRows.forEach((row: any) => {
-      if (row.get('Status') === 'Confirmed') {
+      const status = row.get('Status') || '';
+      if (status === 'Confirmed' || status === 'Completed') {
         const date = row.get('Date') || '';
         const eventType = row.get('EventType') || '';
         const contact = row.get('ContactName') || '';
-        const amount = row.get('Amount') || '0';
-        csv += csvRow([date, 'Revenue', 'Conference/Event', `${eventType} - ${contact}`, amount]);
+        const paymentStatus = row.get('PaymentStatus') || 'Not Yet Paid';
+        const rawAmount = parseFloat(row.get('Amount') || '0') || 0;
+        const collected = getEventCollectedAmount({
+          status,
+          paymentStatus,
+          amount: rawAmount,
+        });
+        if (collected > 0) {
+          csv += csvRow([date, 'Revenue', 'Conference/Event', `${eventType} - ${contact} (${status}, ${paymentStatus})`, collected]);
+        }
       }
     });
 

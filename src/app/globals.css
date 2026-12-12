@@ -75,6 +75,20 @@ h1, h2, h3, h4, h5, h6 {
   }
 }
 
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #11110f !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+
 a,
 button {
   -webkit-tap-highlight-color: transparent;

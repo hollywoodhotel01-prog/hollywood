@@ -3,6 +3,7 @@
 import { useHotel, BookingStatus, SaunaBooking, DEFAULT_SAUNA_PRICE, Booking, ConferenceBooking } from "@/context/HotelContext";
 import { getCategoryPriceStatus } from "@/lib/roomCategories";
 import { getTodayIso } from "@/lib/dateFilters";
+import { getBookingCollectedAmount } from "@/lib/financeCalculations";
 import {
   buildMonthlyBookingReport,
   generateMonthlyBookingCsv,
@@ -11,6 +12,7 @@ import {
 import PrintableReportShell, {
   PrintableSection,
 } from "@/components/reports/PrintableReportShell";
+import EmailPaginationBar, { paginateSlice } from "@/components/EmailPaginationBar";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Search,
@@ -28,8 +30,11 @@ import {
   DollarSign,
   ChevronLeft,
   ChevronRight,
+  Trash2,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+
+const BOOKINGS_PER_PAGE = 5;
 
 export default function BookingsManagementPage() {
   const { 
@@ -39,8 +44,10 @@ export default function BookingsManagementPage() {
     inHouseGuests,
     currentUser,
     updateBooking, 
+    deleteBooking,
     addConferenceBooking,
     updateConferenceBooking, 
+    deleteConferenceBooking,
     updateSaunaBooking, 
     addBooking, 
     addSaunaBooking, 
@@ -49,6 +56,13 @@ export default function BookingsManagementPage() {
   } = useHotel();
   const [searchTerm, setSearchTerm] = useState("");
   const [activeTab, setActiveTab] = useState<"rooms" | "events" | "sauna">("rooms");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    type: "room" | "event" | "sauna";
+    id: string;
+    guest: string;
+  } | null>(null);
   const [reportModal, setReportModal] = useState(false);
   const [reportMonth, setReportMonth] = useState<string>(() => getTodayIso().slice(0, 7));
   const [includePendingInReport, setIncludePendingInReport] = useState(false);
@@ -60,7 +74,7 @@ export default function BookingsManagementPage() {
     amount: "0",
     paymentMethod: "Cash",
     paymentStatus: "Not Yet Paid" as "Full Paid" | "Partially Paid" | "Not Yet Paid",
-    status: "Confirmed" as "Pending" | "Confirmed" | "Declined",
+    status: "Confirmed" as "Pending" | "Confirmed" | "Completed" | "Declined",
   });
   const [eventForm, setEventForm] = useState({
     contactName: "",
@@ -78,6 +92,13 @@ export default function BookingsManagementPage() {
   const [saunaFixForm, setSaunaFixForm] = useState({ price: "10000", amount: "10000", paymentMethod: "Cash", paymentStatus: "Not Yet Paid" as any });
   const [roomFixModal, setRoomFixModal] = useState<Booking | null>(null);
   const [roomFixForm, setRoomFixForm] = useState({ price: "0", amount: "0" });
+  const [roomPaymentModal, setRoomPaymentModal] = useState<Booking | null>(null);
+  const [roomPaymentForm, setRoomPaymentForm] = useState({
+    paymentStatus: "Full Paid" as "Full Paid" | "Partially Paid" | "Not Yet Paid",
+    advancePaid: "0",
+    paymentMethod: "Cash",
+    advanceDate: getTodayIso(),
+  });
   const [saunaForm, setSaunaForm] = useState({
     guestName: "",
     phone: "",
@@ -167,23 +188,69 @@ export default function BookingsManagementPage() {
     });
   };
 
-  const filteredBookings = bookings.filter(b =>
+  const searchedBookings = bookings.filter(b =>
     b.guestName.toLowerCase().includes(searchTerm.toLowerCase()) ||
     b.id.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
-  const filteredEvents = conferenceBookings.filter(b =>
+  const searchedEvents = conferenceBookings.filter(b =>
     b.contactName.toLowerCase().includes(searchTerm.toLowerCase()) ||
     b.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
     (b.phone && b.phone.toLowerCase().includes(searchTerm.toLowerCase()))
   );
 
-  const filteredSauna = saunaBookings.filter(b =>
+  const searchedSauna = saunaBookings.filter(b =>
     b.guestName.toLowerCase().includes(searchTerm.toLowerCase()) ||
     b.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
     (b.phone && b.phone.toLowerCase().includes(searchTerm.toLowerCase())) ||
     b.sessionType.toLowerCase().includes(searchTerm.toLowerCase())
   );
+
+  const filteredBookings = searchedBookings.filter(b =>
+    statusFilter === "all" ? true : b.status === statusFilter
+  );
+
+  const filteredEvents = searchedEvents.filter(b =>
+    statusFilter === "all" ? true : b.status === statusFilter
+  );
+
+  const filteredSauna = searchedSauna.filter(b =>
+    statusFilter === "all" ? true : b.status === statusFilter
+  );
+
+  const statusOptions =
+    activeTab === "rooms"
+      ? (["all", "Pending", "Confirmed", "Completed", "Cancelled"] as const)
+      : activeTab === "events"
+      ? (["all", "Pending", "Confirmed", "Completed", "Declined"] as const)
+      : (["all", "Pending", "Confirmed", "Completed", "Cancelled"] as const);
+
+  const activeSearchedList: Array<{ status: string }> =
+    activeTab === "rooms"
+      ? searchedBookings
+      : activeTab === "events"
+      ? searchedEvents
+      : searchedSauna;
+
+  const roomPaged = paginateSlice(filteredBookings, currentPage, BOOKINGS_PER_PAGE);
+  const eventPaged = paginateSlice(filteredEvents, currentPage, BOOKINGS_PER_PAGE);
+  const saunaPaged = paginateSlice(filteredSauna, currentPage, BOOKINGS_PER_PAGE);
+  const activePaged =
+    activeTab === "rooms"
+      ? roomPaged
+      : activeTab === "events"
+      ? eventPaged
+      : saunaPaged;
+  const activeTotalItems =
+    activeTab === "rooms"
+      ? filteredBookings.length
+      : activeTab === "events"
+      ? filteredEvents.length
+      : filteredSauna.length;
+  const { safePage, totalPages, start: pageStart, end: pageEnd } = activePaged;
+  const paginatedBookings = roomPaged.items;
+  const paginatedEvents = eventPaged.items;
+  const paginatedSauna = saunaPaged.items;
 
   const monthlyReport = useMemo(
     () =>
@@ -209,6 +276,31 @@ export default function BookingsManagementPage() {
     link.click();
     window.URL.revokeObjectURL(url);
     link.remove();
+  };
+
+  const openRoomPaymentModal = (booking: Booking) => {
+    const totalStay = Math.max(0, Number(booking.amount) || 0);
+    const currentAdv = getBookingCollectedAmount(booking);
+    const initialStatus: "Full Paid" | "Partially Paid" | "Not Yet Paid" =
+      booking.paymentStatus ||
+      (totalStay > 0 && currentAdv >= totalStay
+        ? "Full Paid"
+        : currentAdv > 0
+        ? "Partially Paid"
+        : "Not Yet Paid");
+    setRoomPaymentModal(booking);
+    setRoomPaymentForm({
+      paymentStatus: initialStatus,
+      advancePaid: String(
+        initialStatus === "Full Paid"
+          ? totalStay || currentAdv
+          : initialStatus === "Not Yet Paid"
+          ? 0
+          : currentAdv
+      ),
+      paymentMethod: booking.paymentMethod || "Cash",
+      advanceDate: booking.advanceDate || getTodayIso(),
+    });
   };
 
   const tabs = [
@@ -267,7 +359,11 @@ export default function BookingsManagementPage() {
           return (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => {
+                setActiveTab(tab.id);
+                setStatusFilter("all");
+                setCurrentPage(1);
+              }}
               className={`flex items-center gap-3 px-6 py-4 rounded-2xl font-bold transition-all ${
                 isActive 
                   ? "bg-black text-white shadow-xl scale-105" 
@@ -289,18 +385,84 @@ export default function BookingsManagementPage() {
           <div className="flex items-center gap-4">
             <h2 className="text-2xl font-black text-black capitalize">{activeTab} List</h2>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
             <div className="relative flex-1 sm:flex-none">
               <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" size={20} />
               <input
                 type="text"
                 placeholder="Search..."
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  setCurrentPage(1);
+                }}
                 className="pl-12 pr-5 py-3 border-2 border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-0 focus:border-gold bg-white text-black font-medium w-full sm:w-64 transition-colors"
               />
             </div>
+
+            {/* Email-style Pagination Bar (5 per page) */}
+            <EmailPaginationBar
+              totalItems={activeTotalItems}
+              pageSize={BOOKINGS_PER_PAGE}
+              currentPage={safePage}
+              onPageChange={setCurrentPage}
+              className="border-2 py-2"
+            />
           </div>
+        </div>
+
+        {/* Status Filter Pill Bar */}
+        <div className="px-6 md:px-8 py-3.5 border-b border-gray-100 bg-white flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-black uppercase tracking-wider text-gray-400 mr-1">
+            Filter Status:
+          </span>
+          {statusOptions.map((st) => {
+            const count =
+              st === "all"
+                ? activeSearchedList.length
+                : activeSearchedList.filter((item) => item.status === st).length;
+            const active = statusFilter === st;
+            const activeClass =
+              st === "all"
+                ? "bg-black text-gold border-black"
+                : st === "Pending"
+                ? "bg-amber-500 text-white border-amber-500"
+                : st === "Confirmed"
+                ? "bg-green-600 text-white border-green-600"
+                : st === "Completed"
+                ? "bg-blue-600 text-white border-blue-600"
+                : "bg-red-600 text-white border-red-600";
+            return (
+              <button
+                key={st}
+                type="button"
+                onClick={() => {
+                  setStatusFilter(st);
+                  setCurrentPage(1);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                  active
+                    ? `${activeClass} shadow-xs`
+                    : "bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100 hover:text-black"
+                }`}
+              >
+                <span>
+                  {st === "all"
+                    ? "All"
+                    : st === "Declined"
+                    ? "Cancelled / Declined"
+                    : st}
+                </span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${
+                    active ? "bg-white/20 text-current" : "bg-white text-gray-500"
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
         </div>
         
         <div className="overflow-x-auto">
@@ -346,13 +508,15 @@ export default function BookingsManagementPage() {
 
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {activeTab === "rooms" && filteredBookings.map((booking, idx) => {
+              {activeTab === "rooms" && paginatedBookings.map((booking, idx) => {
                   const catPrice = getCategoryPriceStatus(booking.roomType, roomsData).price;
                   const bPrice = booking.price && booking.price > 0 ? booking.price : (catPrice ?? 0);
                   const needsPrice = bPrice <= 0 || !booking.amount || booking.amount <= 0;
                   const bDays = booking.days || 1;
                   const bDiscount = booking.discount || 0;
-                  const adv = booking.advancePaid !== undefined ? booking.advancePaid : (booking.paymentStatus === "Full Paid" ? booking.amount : 0);
+                  const adv = getBookingCollectedAmount(booking);
+                  const displayPayStatus =
+                    booking.paymentStatus || (adv > 0 ? "Full Paid" : "Not Yet Paid");
                   return (
                     <tr
                       key={`${booking.id}-${idx}`}
@@ -386,14 +550,36 @@ export default function BookingsManagementPage() {
                         )}
                       </td>
                       <td className="px-6 py-5 font-bold">
-                        <span className="text-green-600 block font-black">RWF {adv.toLocaleString()}</span>
-                        <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold inline-block mt-0.5 ${
-                          booking.paymentStatus === "Full Paid" ? "bg-green-100 text-green-700" :
-                          booking.paymentStatus === "Partially Paid" ? "bg-amber-100 text-amber-700" :
-                          "bg-red-100 text-red-700"
-                        }`}>
-                          {booking.paymentStatus || "Full Paid"}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => openRoomPaymentModal(booking)}
+                          title="Click to update payment status & advance paid"
+                          className="text-left group/pay rounded-xl px-2.5 py-1.5 -mx-2.5 -my-1.5 hover:bg-amber-50 border border-transparent hover:border-amber-200 transition-all cursor-pointer"
+                        >
+                          <span className="text-green-600 block font-black">RWF {adv.toLocaleString()}</span>
+                          <span className="inline-flex items-center gap-1 mt-0.5">
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded font-bold inline-block ${
+                                displayPayStatus === "Full Paid"
+                                  ? "bg-green-100 text-green-700"
+                                  : displayPayStatus === "Partially Paid"
+                                  ? "bg-amber-100 text-amber-700"
+                                  : "bg-red-100 text-red-700"
+                              }`}
+                            >
+                              {displayPayStatus}
+                            </span>
+                            <Edit2
+                              size={11}
+                              className="text-gray-400 group-hover/pay:text-black transition-colors"
+                            />
+                          </span>
+                          {booking.paymentMethod && adv > 0 && (
+                            <span className="block text-[10px] text-gray-400 font-medium mt-0.5">
+                              {booking.paymentMethod}
+                            </span>
+                          )}
+                        </button>
                       </td>
                       <td className="px-6 py-5 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-2">
@@ -425,24 +611,41 @@ export default function BookingsManagementPage() {
                           )}
                           <select
                             value={booking.status}
-                            onChange={(e) => updateBooking(booking.id, { status: e.target.value as any })}
+                            onChange={(e) => updateBooking(booking.id, { status: e.target.value as BookingStatus })}
                             className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider cursor-pointer outline-none border ${
                               booking.status === "Confirmed" ? "bg-green-100 text-green-700 border-green-200" :
+                              booking.status === "Completed" ? "bg-blue-100 text-blue-700 border-blue-200" :
                               booking.status === "Pending" ? "bg-orange-100 text-orange-700 border-orange-200" :
                               "bg-red-100 text-red-700 border-red-200"
                             }`}
                           >
                             <option value="Confirmed">Confirmed</option>
+                            <option value="Completed">Completed</option>
                             <option value="Pending">Pending</option>
                             <option value="Cancelled">Cancelled</option>
                           </select>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeleteTarget({
+                                type: "room",
+                                id: booking.id,
+                                guest: booking.guestName,
+                              })
+                            }
+                            title="Delete booking"
+                            aria-label={`Delete booking ${booking.id}`}
+                            className="p-2 text-gray-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
+                          >
+                            <Trash2 size={16} />
+                          </button>
                         </div>
                       </td>
                     </tr>
                   );
                 })}
 
-                {activeTab === "events" && filteredEvents.map((booking, idx) => (
+                {activeTab === "events" && paginatedEvents.map((booking, idx) => (
                   <tr
                     key={`${booking.id}-${idx}`}
                     className="hover:bg-gold/5 transition-colors group"
@@ -494,25 +697,42 @@ export default function BookingsManagementPage() {
                         <select
                           value={booking.status}
                           onChange={(e) => {
-                            const newStatus = e.target.value as "Pending" | "Confirmed" | "Declined";
+                            const newStatus = e.target.value as "Pending" | "Confirmed" | "Completed" | "Declined";
                             updateConferenceBooking(booking.id, { status: newStatus });
                           }}
                           className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider cursor-pointer outline-none border ${
                             booking.status === "Confirmed" ? "bg-green-100 text-green-700 border-green-200" :
+                            booking.status === "Completed" ? "bg-blue-100 text-blue-700 border-blue-200" :
                             booking.status === "Pending" ? "bg-orange-100 text-orange-700 border-orange-200" :
                             "bg-red-100 text-red-700 border-red-200"
                           }`}
                         >
                           <option value="Confirmed">Confirmed</option>
+                          <option value="Completed">Completed</option>
                           <option value="Pending">Pending</option>
                           <option value="Declined">Declined</option>
                         </select>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteTarget({
+                              type: "event",
+                              id: booking.id,
+                              guest: booking.contactName,
+                            })
+                          }
+                          title="Delete event booking"
+                          aria-label={`Delete event booking ${booking.id}`}
+                          className="p-2 text-gray-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
+                        >
+                          <Trash2 size={16} />
+                        </button>
                       </div>
                     </td>
                   </tr>
                 ))}
 
-                {activeTab === "sauna" && filteredSauna.map((booking, idx) => (
+                {activeTab === "sauna" && paginatedSauna.map((booking, idx) => (
                   <tr
                     key={`${booking.id}-${idx}`}
                     className="hover:bg-amber-50/20 transition-colors group"
@@ -596,14 +816,19 @@ export default function BookingsManagementPage() {
                           <option value="Cancelled">Cancelled</option>
                         </select>
                         <button
-                          onClick={() => {
-                            if (window.confirm(`Delete sauna booking ${booking.id}?`)) {
-                              deleteSaunaBooking(booking.id);
-                            }
-                          }}
-                          className="p-1.5 text-gray-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
+                          type="button"
+                          onClick={() =>
+                            setDeleteTarget({
+                              type: "sauna",
+                              id: booking.id,
+                              guest: booking.guestName,
+                            })
+                          }
+                          title="Delete sauna booking"
+                          aria-label={`Delete sauna booking ${booking.id}`}
+                          className="p-2 text-gray-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
                         >
-                          <X size={15} />
+                          <Trash2 size={16} />
                         </button>
                       </div>
                     </td>
@@ -622,6 +847,36 @@ export default function BookingsManagementPage() {
             </tbody>
           </table>
         </div>
+        {activeTotalItems > 0 && (
+          <div className="px-6 py-4 border-t border-gray-100 bg-gray-50/40 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs font-bold text-gray-500">
+            <span>
+              Showing <span className="text-black font-black">{pageStart + 1}–{pageEnd}</span> of{" "}
+              <span className="text-black font-black">{activeTotalItems}</span>{" "}
+              {activeTab === "rooms" ? "room" : activeTab === "events" ? "event" : "sauna"} bookings (5 per page)
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, Math.min(p, totalPages) - 1))}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-black hover:bg-gray-100 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+              >
+                <ChevronLeft size={15} /> Newer
+              </button>
+              <span className="px-2 tabular-nums text-black font-black">
+                Page {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-black hover:bg-gray-100 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+              >
+                Previous <ChevronRight size={15} />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
       {/* Add Room Booking Modal */}
       <AnimatePresence>
@@ -1235,8 +1490,9 @@ export default function BookingsManagementPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Event Status</label>
-                  <select value={eventFixForm.status} onChange={e => setEventFixForm({ ...eventFixForm, status: e.target.value as any })} className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold">
+                  <select value={eventFixForm.status} onChange={e => setEventFixForm({ ...eventFixForm, status: e.target.value as "Pending" | "Confirmed" | "Completed" | "Declined" })} className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold">
                     <option value="Confirmed">Confirmed</option>
+                    <option value="Completed">Completed</option>
                     <option value="Pending">Pending</option>
                     <option value="Declined">Declined</option>
                   </select>
@@ -1246,6 +1502,233 @@ export default function BookingsManagementPage() {
                   <button type="submit" className="flex-1 py-3 rounded-xl font-bold bg-amber-500 hover:bg-amber-600 text-white transition-all shadow-md cursor-pointer">Save Price</button>
                 </div>
               </form>
+            </motion.div>
+          </div>
+        )}
+
+        {/* Record / Update Room Payment Modal */}
+        {roomPaymentModal && (() => {
+          const totalStay = Math.max(0, Number(roomPaymentModal.amount) || 0);
+          const previewAdv =
+            roomPaymentForm.paymentStatus === "Full Paid"
+              ? totalStay
+              : roomPaymentForm.paymentStatus === "Not Yet Paid"
+              ? 0
+              : Math.max(0, parseFloat(roomPaymentForm.advancePaid) || 0);
+          const remaining = Math.max(0, totalStay - previewAdv);
+          return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.94 }}
+                className="bg-white rounded-3xl p-7 w-full max-w-md shadow-2xl relative"
+              >
+                <button
+                  type="button"
+                  onClick={() => setRoomPaymentModal(null)}
+                  className="absolute top-4 right-4 p-2 text-gray-400 hover:text-black rounded-full hover:bg-gray-100 transition-colors cursor-pointer"
+                  aria-label="Close Payment Modal"
+                >
+                  <X size={20} />
+                </button>
+                <div className="flex items-center gap-3 mb-5">
+                  <div className="p-2.5 bg-black text-gold rounded-xl shadow-sm">
+                    <DollarSign size={20} />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-black text-black">Update Room Payment</h2>
+                    <p className="text-xs text-gray-500 font-bold">
+                      {roomPaymentModal.id} • {roomPaymentModal.guestName}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mb-4 p-3.5 rounded-2xl bg-gray-50 border border-gray-200 flex items-center justify-between text-xs">
+                  <div>
+                    <p className="text-gray-500 font-bold uppercase tracking-wider">Total Stay</p>
+                    <p className="text-lg font-black text-black">RWF {totalStay.toLocaleString()}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-gray-500 font-bold uppercase tracking-wider">Balance After</p>
+                    <p className={`text-lg font-black ${remaining > 0 ? "text-amber-700" : "text-emerald-700"}`}>
+                      RWF {remaining.toLocaleString()}
+                    </p>
+                  </div>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const finalAdv = previewAdv;
+                    const finalStatus: "Full Paid" | "Partially Paid" | "Not Yet Paid" =
+                      finalAdv <= 0
+                        ? "Not Yet Paid"
+                        : totalStay > 0 && finalAdv >= totalStay
+                        ? "Full Paid"
+                        : roomPaymentForm.paymentStatus;
+                    updateBooking(roomPaymentModal.id, {
+                      paymentStatus: finalStatus,
+                      advancePaid: finalAdv,
+                      paymentMethod: roomPaymentForm.paymentMethod,
+                      advanceDate: roomPaymentForm.advanceDate || getTodayIso(),
+                    });
+                    setRoomPaymentModal(null);
+                  }}
+                  className="space-y-4"
+                >
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">
+                      Payment Status
+                    </label>
+                    <select
+                      value={roomPaymentForm.paymentStatus}
+                      onChange={(e) => {
+                        const next = e.target.value as "Full Paid" | "Partially Paid" | "Not Yet Paid";
+                        setRoomPaymentForm((prev) => ({
+                          ...prev,
+                          paymentStatus: next,
+                          advancePaid:
+                            next === "Full Paid"
+                              ? String(totalStay)
+                              : next === "Not Yet Paid"
+                              ? "0"
+                              : prev.advancePaid === "0" && totalStay > 0
+                              ? String(Math.round(totalStay / 2))
+                              : prev.advancePaid,
+                        }));
+                      }}
+                      className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-bold text-sm focus:outline-none focus:border-gold"
+                    >
+                      <option value="Full Paid">Full Paid (100%)</option>
+                      <option value="Partially Paid">Partially Paid (Advance Deposit)</option>
+                      <option value="Not Yet Paid">Not Yet Paid</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">
+                      Advance / Amount Paid (RWF)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      required
+                      readOnly={roomPaymentForm.paymentStatus !== "Partially Paid"}
+                      value={
+                        roomPaymentForm.paymentStatus === "Full Paid"
+                          ? totalStay
+                          : roomPaymentForm.paymentStatus === "Not Yet Paid"
+                          ? 0
+                          : roomPaymentForm.advancePaid
+                      }
+                      onChange={(e) =>
+                        setRoomPaymentForm({ ...roomPaymentForm, advancePaid: e.target.value })
+                      }
+                      className={`w-full px-4 py-3 rounded-xl border-2 border-gray-200 font-black text-sm focus:outline-none focus:border-gold ${
+                        roomPaymentForm.paymentStatus !== "Partially Paid"
+                          ? "bg-gray-100 text-gray-700 cursor-not-allowed"
+                          : "bg-green-50 text-green-700"
+                      }`}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">
+                        Payment Method
+                      </label>
+                      <select
+                        value={roomPaymentForm.paymentMethod}
+                        onChange={(e) =>
+                          setRoomPaymentForm({ ...roomPaymentForm, paymentMethod: e.target.value })
+                        }
+                        className="w-full px-3 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold"
+                      >
+                        <option value="Cash">Cash</option>
+                        <option value="Mobile Money">Mobile Money</option>
+                        <option value="Bank Transfer">Bank Transfer</option>
+                        <option value="Card">Card</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">
+                        Payment Date
+                      </label>
+                      <input
+                        type="date"
+                        value={roomPaymentForm.advanceDate}
+                        onChange={(e) =>
+                          setRoomPaymentForm({ ...roomPaymentForm, advanceDate: e.target.value })
+                        }
+                        className="w-full px-3 py-3 rounded-xl border-2 border-gray-200 bg-gray-50 text-black font-medium text-sm focus:outline-none focus:border-gold"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setRoomPaymentModal(null)}
+                      className="flex-1 py-3 rounded-xl font-bold border-2 border-gray-200 text-gray-600 hover:border-gray-400 transition-colors cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="flex-1 py-3 rounded-xl font-black bg-black hover:bg-gold hover:text-black text-white transition-all shadow-md cursor-pointer"
+                    >
+                      Save Payment
+                    </button>
+                  </div>
+                </form>
+              </motion.div>
+            </div>
+          );
+        })()}
+
+        {/* Delete Booking Confirmation Modal */}
+        {deleteTarget && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.94 }}
+              className="bg-white rounded-3xl p-8 w-full max-w-sm shadow-2xl text-center"
+            >
+              <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <Trash2 size={28} className="text-red-600" />
+              </div>
+              <h2 className="text-2xl font-black text-black mb-2">Delete Booking?</h2>
+              <p className="text-sm text-gray-500 font-medium mb-6">
+                Remove <span className="font-bold text-black">{deleteTarget.guest}</span> ({deleteTarget.id}) permanently?
+              </p>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(null)}
+                  className="flex-1 py-3 rounded-xl font-bold border-2 border-gray-200 text-gray-600 hover:border-gray-400 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const target = deleteTarget;
+                    setDeleteTarget(null);
+                    if (target.type === "room") {
+                      await deleteBooking(target.id);
+                    } else if (target.type === "event") {
+                      await deleteConferenceBooking(target.id);
+                    } else {
+                      await deleteSaunaBooking(target.id);
+                    }
+                  }}
+                  className="flex-1 py-3 rounded-xl font-black bg-red-600 hover:bg-red-700 text-white transition-colors shadow-md cursor-pointer"
+                >
+                  Delete
+                </button>
+              </div>
             </motion.div>
           </div>
         )}

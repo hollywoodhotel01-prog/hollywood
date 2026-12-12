@@ -184,7 +184,7 @@ export default function DailyFinanceDashboard() {
     .reduce((s, a) => s + (a.balanceRemaining !== undefined ? a.balanceRemaining : Math.max(0, a.totalAmount - a.consumedAmount)), 0);
 
   const bookingAdvancesHeld = bookings
-    .filter(b => b.status !== "Cancelled")
+    .filter(b => b.status !== "Cancelled" && b.status !== "Completed")
     .reduce((s, b) => {
       const adv = getBookingCollectedAmount(b);
       const consumed = b.consumedAmount || 0;

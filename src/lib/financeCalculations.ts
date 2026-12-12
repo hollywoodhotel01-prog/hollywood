@@ -310,7 +310,7 @@ export function getBookingCollectedAmount(booking: BookingRevenueInput): number 
  * Computes remaining unpaid balance on a Confirmed room booking.
  */
 export function getBookingUnpaidBalance(booking: BookingRevenueInput): number {
-  if (booking.status !== "Confirmed") return 0;
+  if (booking.status !== "Confirmed" && booking.status !== "Completed") return 0;
   const total = Math.max(0, Number(booking.amount || 0));
   return Math.max(0, total - getBookingCollectedAmount(booking));
 }

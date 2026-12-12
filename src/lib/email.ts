@@ -29,9 +29,16 @@ export function getResendClient(): Resend | null {
   return new Resend(apiKey);
 }
 
+export interface BookingPaymentProof {
+  filename: string;
+  contentType?: string;
+  contentBase64: string;
+}
+
 export interface BookingNotificationPayload {
   id: string;
   guestName: string;
+  email?: string;
   phone?: string;
   roomType: string;
   numberOfRooms: number;
@@ -42,6 +49,7 @@ export interface BookingNotificationPayload {
   amount: number;
   paymentMethod: string;
   specialRequests?: string;
+  paymentProof?: BookingPaymentProof;
 }
 
 export async function sendBookingNotificationEmail(
@@ -55,9 +63,12 @@ export async function sendBookingNotificationEmail(
   const recipient = getHotelNotificationEmail();
   const cleanGuestName = stripHeaderBreaks(booking.guestName || 'Guest');
   const cleanRoomType = stripHeaderBreaks(booking.roomType || 'Room');
+  const cleanEmail = booking.email ? stripHeaderBreaks(booking.email) : '';
+  const validReplyEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) ? cleanEmail : undefined;
 
   const safeId = escapeHtml(booking.id);
   const safeGuestName = escapeHtml(cleanGuestName);
+  const safeEmail = escapeHtml(cleanEmail || 'Not provided');
   const safePhone = escapeHtml(stripHeaderBreaks(booking.phone || 'Not provided'));
   const safeRoomType = escapeHtml(cleanRoomType);
   const safeCheckIn = escapeHtml(stripHeaderBreaks(booking.checkIn || 'N/A'));
@@ -69,10 +80,34 @@ export async function sendBookingNotificationEmail(
   const totalLabel =
     booking.amount > 0 ? `RWF ${booking.amount.toLocaleString()}` : 'To be confirmed at front desk';
 
+  const attachments: Array<{ filename: string; content: Buffer; contentType?: string }> = [];
+  let safeProofName = '';
+  if (booking.paymentProof?.contentBase64 && booking.paymentProof?.filename) {
+    const rawBase64 = booking.paymentProof.contentBase64.includes(',')
+      ? booking.paymentProof.contentBase64.split(',').pop() || ''
+      : booking.paymentProof.contentBase64;
+    if (rawBase64) {
+      const sanitizedFilename = stripHeaderBreaks(booking.paymentProof.filename).replace(
+        /[^a-zA-Z0-9._-]/g,
+        '_'
+      );
+      safeProofName = escapeHtml(sanitizedFilename || 'payment-proof');
+      attachments.push({
+        filename: sanitizedFilename || 'payment-proof',
+        content: Buffer.from(rawBase64, 'base64'),
+        ...(booking.paymentProof.contentType
+          ? { contentType: booking.paymentProof.contentType }
+          : {}),
+      });
+    }
+  }
+
   const { error } = await resend.emails.send({
     from: HOTEL_SENDER_FROM,
     to: recipient,
-    subject: `New Room Booking: ${cleanGuestName} (${cleanRoomType})`,
+    ...(validReplyEmail ? { replyTo: validReplyEmail } : {}),
+    ...(attachments.length > 0 ? { attachments } : {}),
+    subject: `New Room Booking: ${cleanGuestName} (${cleanRoomType})${attachments.length > 0 ? ' [Payment Proof Attached]' : ''}`,
     html: `
       <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; border: 1px solid #e0e0e0; border-radius: 8px; overflow: hidden;">
         <div style="background-color: #000; color: #d4af37; padding: 20px; text-align: center;">
@@ -81,10 +116,25 @@ export async function sendBookingNotificationEmail(
         </div>
         <div style="padding: 24px;">
           <p style="font-size: 16px; margin-top: 0;"><strong>Booking Reference:</strong> <span style="font-family: monospace;">${safeId}</span></p>
+          ${
+            safeProofName
+              ? `<div style="background-color: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; padding: 12px 14px; border-radius: 6px; margin-bottom: 18px; font-size: 14px;">
+            <strong>Advance Payment Proof Attached:</strong> ${safeProofName}
+          </div>`
+              : ''
+          }
           <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
             <tr>
               <td style="padding: 8px 0; border-bottom: 1px solid #f0f0f0; width: 140px;"><strong>Guest Name:</strong></td>
               <td style="padding: 8px 0; border-bottom: 1px solid #f0f0f0;">${safeGuestName}</td>
+            </tr>
+            <tr>
+              <td style="padding: 8px 0; border-bottom: 1px solid #f0f0f0;"><strong>Email:</strong></td>
+              <td style="padding: 8px 0; border-bottom: 1px solid #f0f0f0;">${
+                validReplyEmail
+                  ? `<a href="mailto:${safeEmail}">${safeEmail}</a>`
+                  : safeEmail
+              }</td>
             </tr>
             <tr>
               <td style="padding: 8px 0; border-bottom: 1px solid #f0f0f0;"><strong>Phone:</strong></td>
@@ -128,7 +178,11 @@ export async function sendBookingNotificationEmail(
           }
 
           <p style="margin-top: 24px; font-size: 13px; color: #888;">
-            Submitted from the Hollywood Hotel online booking page. Status is currently <strong>Pending</strong>.
+            Submitted from the Hollywood Hotel online booking page. Status is currently <strong>Pending</strong>.${
+              validReplyEmail
+                ? ` Reply directly to this email to contact <strong>${safeEmail}</strong>.`
+                : ''
+            }
           </p>
         </div>
       </div>

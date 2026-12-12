@@ -2,13 +2,16 @@
 
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { BedDouble, CheckCircle, Clock, AlertCircle, Users, Calendar, CalendarDays, LogOut, ClipboardList, X, BarChart3, TrendingUp, DollarSign, Flame, Sparkles, Plus, Edit2, Check, Printer } from "lucide-react";
+import { BedDouble, CheckCircle, Users, Calendar, CalendarDays, LogOut, ClipboardList, X, BarChart3, TrendingUp, DollarSign, Flame, Sparkles, Plus, Edit2, Check, Printer, ArrowRight } from "lucide-react";
+import EmailPaginationBar, { paginateSlice } from "@/components/EmailPaginationBar";
+import PendingBookingsHub from "@/components/PendingBookingsHub";
 import { useHotel, SaunaBooking, DEFAULT_SAUNA_PRICE, Booking, ConferenceBooking } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { ROOM_CATEGORIES, getCategoryPriceStatus, roomMatchesCategory } from "@/lib/roomCategories";
 import { getSaunaEarnedAmount, isActiveSaunaSession } from "@/lib/financeCalculations";
 import {
   ReportPeriod,
+  extractIsoDate,
   getDateRangeForPeriod,
   getTodayIso,
   isDateInPeriod,
@@ -18,26 +21,32 @@ import PrintableReportShell, {
   PrintableSection,
 } from "@/components/reports/PrintableReportShell";
 
-const statusColor: Record<string, string> = {
-  Available: "bg-green-50 text-green-700 border-green-200",
-  Occupied: "bg-blue-50 text-blue-700 border-blue-200",
-  Booked: "bg-purple-50 text-purple-700 border-purple-200",
-  Maintenance: "bg-red-50 text-red-700 border-red-200",
-};
-
-const statusIcon: Record<string, React.ReactNode> = {
-  Available: <CheckCircle size={14} strokeWidth={3} />,
-  Occupied: <Users size={14} strokeWidth={3} />,
-  Booked: <Calendar size={14} strokeWidth={3} />,
-  Maintenance: <AlertCircle size={14} strokeWidth={3} />,
-};
+interface MonthlyPerformanceReport {
+  month: string;
+  monthKey: string;
+  rawDate: Date;
+  totalGuests: number;
+  checkedOutGuests: number;
+  checkedOutRooms: Booking[];
+  roomBookingsList: Booking[];
+  eventsList: ConferenceBooking[];
+  saunaList: SaunaBooking[];
+  posList: Array<{ date: string; totalSales?: number; totalItemsSold?: number }>;
+  totalAmount: number;
+  roomAmount: number;
+  eventsAmount: number;
+  bookings: number;
+  events: number;
+  saunaCount: number;
+  saunaAmount: number;
+  posAmount: number;
+}
 
 export default function ReceptionistDashboardPage() {
   const { 
     roomsData, 
     inHouseGuests, 
     conferenceBookings, 
-    addConferenceBooking,
     updateConferenceBooking, 
     addInHouseGuest, 
     checkOutGuest, 
@@ -49,8 +58,6 @@ export default function ReceptionistDashboardPage() {
     addSaunaBooking,
     updateSaunaBooking,
     deleteSaunaBooking,
-    updateCategoryPrice,
-    editRoom,
     updateRoomStatus,
     dailySalesHistory,
   } = useHotel();
@@ -60,18 +67,25 @@ export default function ReceptionistDashboardPage() {
   const [activeTab, setActiveTab] = useState<"frontdesk" | "sauna" | "reports">("frontdesk");
   const [reportPeriod, setReportPeriod] = useState<ReportPeriod>("today");
   const [reportDate, setReportDate] = useState<string>(() => getTodayIso());
+  const [selectedMonthReport, setSelectedMonthReport] = useState<MonthlyPerformanceReport | null>(null);
+  const [monthModalTab, setMonthModalTab] = useState<"checkedOut" | "rooms" | "events" | "saunaPos">("checkedOut");
+  const [showPeriodCheckedOutModal, setShowPeriodCheckedOutModal] = useState(false);
   const [form, setForm] = useState({ fullName: "", idNumber: "", phone: "", nationality: "", roomAssigned: "", guestCount: "1", checkIn: "", checkOut: "", discount: "0", customRate: "", amountPaid: "", paymentMethod: "Cash" });
   const [linkedBookingId, setLinkedBookingId] = useState<string>("");
   const [formStatus, setFormStatus] = useState<"idle" | "submitting" | "success">("idle");
-  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
-  const [roomPriceEdit, setRoomPriceEdit] = useState<string>("");
-  const [roomPriceSaving, setRoomPriceSaving] = useState(false);
-  const [roomFilter, setRoomFilter] = useState<string | null>(null);
+  const [saunaDeskPage, setSaunaDeskPage] = useState(1);
   const [insightsDate, setInsightsDate] = useState(new Date().toISOString().split("T")[0]);
 
   // Pending Room Booking Fix Price / Room Assignment Modal State
   const [fixingRoomBooking, setFixingRoomBooking] = useState<Booking | null>(null);
-  const [roomFixForm, setRoomFixForm] = useState({ price: "", amount: "", roomAssigned: "" });
+  const [roomFixForm, setRoomFixForm] = useState({
+    price: "",
+    amount: "",
+    roomAssigned: "",
+    paymentStatus: "Not Yet Paid" as "Full Paid" | "Partially Paid" | "Not Yet Paid",
+    advancePaid: "0",
+    paymentMethod: "Cash",
+  });
 
   // Conference / Event Pricing & Walk-In State
   const [fixingEvent, setFixingEvent] = useState<ConferenceBooking | null>(null);
@@ -79,20 +93,7 @@ export default function ReceptionistDashboardPage() {
     amount: "0",
     paymentMethod: "Cash",
     paymentStatus: "Not Yet Paid" as "Full Paid" | "Partially Paid" | "Not Yet Paid",
-    status: "Confirmed" as "Pending" | "Confirmed" | "Declined",
-  });
-  const [newEventModal, setNewEventModal] = useState(false);
-  const [newEventForm, setNewEventForm] = useState({
-    contactName: "",
-    phone: "",
-    eventType: "Corporate Conference / Meeting",
-    guests: 50,
-    date: new Date().toISOString().split("T")[0],
-    amount: 0,
-    paymentMethod: "Cash",
-    paymentStatus: "Not Yet Paid" as "Full Paid" | "Partially Paid" | "Not Yet Paid",
-    requirements: "",
-    status: "Confirmed" as "Pending" | "Confirmed" | "Declined",
+    status: "Confirmed" as "Pending" | "Confirmed" | "Completed" | "Declined",
   });
 
   // Sauna Controller State
@@ -121,33 +122,6 @@ export default function ReceptionistDashboardPage() {
   });
   const [saunaFilter, setSaunaFilter] = useState<"all" | "Pending" | "Confirmed" | "Completed">("all");
 
-  // Category Rates State
-  const [rateModalOpen, setRateModalOpen] = useState(false);
-  const [selectedCatForRate, setSelectedCatForRate] = useState<any>(null);
-  const [rateInput, setRateInput] = useState<string>("50000");
-  const [rateSaving, setRateSaving] = useState(false);
-
-  const handleOpenRateModal = (cat: any) => {
-    setSelectedCatForRate(cat);
-    const st = getCategoryPriceStatus(cat.id, roomsData);
-    setRateInput(String(st.price ?? cat.defaultPrice));
-    setRateModalOpen(true);
-  };
-
-  const handleSaveRate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedCatForRate) return;
-    setRateSaving(true);
-    try {
-      await updateCategoryPrice(selectedCatForRate.name, Math.max(0, parseFloat(rateInput) || 0));
-      setRateModalOpen(false);
-    } catch (err) {
-      console.error("Failed to update category rate:", err);
-    } finally {
-      setRateSaving(false);
-    }
-  };
-
   const selectedRoomForForm = roomsData.find(r => r.id === form.roomAssigned);
   const selectedRoomFixedPrice = selectedRoomForForm
     ? (selectedRoomForForm.price && selectedRoomForForm.price > 0
@@ -165,28 +139,74 @@ export default function ReceptionistDashboardPage() {
   const currentFormDiscount = parseFloat(form.discount) || 0;
   const currentFormCalculatedRevenue = Math.max(0, (currentFormDays * currentFormRoomPrice) - currentFormDiscount);
 
-  const getMonthlyReports = () => {
-    const map: Record<string, any> = {};
-    const ensureMonth = (dStr: string) => {
+  const todayIso = getTodayIso();
+
+  const isCheckedOutRoomBooking = (b: Booking): boolean => {
+    if (b.status === "Completed") return true;
+    if (b.status !== "Confirmed") return false;
+    const outIso = extractIsoDate(b.checkOut);
+    if (!outIso || outIso >= todayIso) return false;
+    const bName = (b.guestName || "").toLowerCase().trim();
+    const bIn = extractIsoDate(b.checkIn);
+    const stillInHouse = inHouseGuests.some(
+      (g) =>
+        (g.fullName || "").toLowerCase().trim() === bName &&
+        extractIsoDate(g.checkIn) === bIn
+    );
+    return !stillInHouse;
+  };
+
+  const getRoomGuestCount = (b: Booking): number =>
+    Math.max(1, b.numberOfRooms || 1);
+
+  const getMonthlyReports = (): MonthlyPerformanceReport[] => {
+    const map: Record<string, MonthlyPerformanceReport> = {};
+    const ensureMonth = (dStr: string): MonthlyPerformanceReport | null => {
       try {
         if (!dStr) return null;
-        const d = new Date(dStr);
-        if (isNaN(d.getTime())) return null;
-        const m = d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
-        if (!map[m]) {
-          map[m] = {
+        const iso = extractIsoDate(dStr);
+        let year: number;
+        let monthNum: number;
+        if (iso) {
+          const parts = iso.split("-").map((n) => parseInt(n, 10));
+          year = parts[0];
+          monthNum = parts[1];
+        } else {
+          const parsed = new Date(dStr);
+          if (isNaN(parsed.getTime())) return null;
+          year = parsed.getFullYear();
+          monthNum = parsed.getMonth() + 1;
+        }
+        const monthKey = `${year}-${String(monthNum).padStart(2, "0")}`;
+        const rawDate = new Date(Date.UTC(year, monthNum - 1, 1));
+        const m = rawDate.toLocaleDateString("en-US", {
+          timeZone: "UTC",
+          month: "long",
+          year: "numeric",
+        });
+        if (!map[monthKey]) {
+          map[monthKey] = {
             month: m,
+            monthKey,
+            rawDate,
             totalGuests: 0,
+            checkedOutGuests: 0,
+            checkedOutRooms: [],
+            roomBookingsList: [],
+            eventsList: [],
+            saunaList: [],
+            posList: [],
             totalAmount: 0,
+            roomAmount: 0,
+            eventsAmount: 0,
             bookings: 0,
             events: 0,
             saunaCount: 0,
             saunaAmount: 0,
             posAmount: 0,
-            rawDate: new Date(d.getFullYear(), d.getMonth(), 1),
           };
         }
-        return map[m];
+        return map[monthKey];
       } catch {
         return null;
       }
@@ -197,19 +217,29 @@ export default function ReceptionistDashboardPage() {
       .forEach((b) => {
         const entry = ensureMonth(b.checkIn);
         if (!entry) return;
-        entry.totalAmount += b.amount || 0;
+        const amt = b.amount || 0;
+        entry.roomAmount += amt;
+        entry.totalAmount += amt;
         entry.bookings += 1;
-        entry.totalGuests += 1;
+        entry.roomBookingsList.push(b);
+        if (isCheckedOutRoomBooking(b)) {
+          const guests = getRoomGuestCount(b);
+          entry.checkedOutGuests += guests;
+          entry.totalGuests += guests;
+          entry.checkedOutRooms.push(b);
+        }
       });
 
     conferenceBookings
-      .filter((c) => c.status === "Confirmed")
+      .filter((c) => c.status === "Confirmed" || c.status === "Completed")
       .forEach((c) => {
         const entry = ensureMonth(c.date);
         if (!entry) return;
+        const amt = Number(c.amount) || 0;
         entry.events += 1;
-        entry.totalAmount += (c as any).amount || 0;
-        entry.totalGuests += c.guests || 0;
+        entry.eventsAmount += amt;
+        entry.totalAmount += amt;
+        entry.eventsList.push(c);
       });
 
     saunaBookings
@@ -221,7 +251,7 @@ export default function ReceptionistDashboardPage() {
         entry.saunaCount += 1;
         entry.saunaAmount += amt;
         entry.totalAmount += amt;
-        entry.totalGuests += s.guests || 1;
+        entry.saunaList.push(s);
       });
 
     (dailySalesHistory || []).forEach((pos) => {
@@ -230,9 +260,12 @@ export default function ReceptionistDashboardPage() {
       const sales = pos.totalSales || 0;
       entry.posAmount += sales;
       entry.totalAmount += sales;
+      entry.posList.push(pos);
     });
 
-    return Object.values(map).sort((a: any, b: any) => b.rawDate.getTime() - a.rawDate.getTime());
+    return Object.values(map).sort(
+      (a, b) => b.rawDate.getTime() - a.rawDate.getTime()
+    );
   };
   const generatedReports = getMonthlyReports();
 
@@ -327,6 +360,56 @@ export default function ReceptionistDashboardPage() {
   const pendingSaunaCount = saunaBookings.filter(s => s.status === "Pending").length;
   const confirmedSaunaToday = saunaBookings.filter(s => isActiveSaunaSession(s.status) && s.date === insightsDate).length;
   const totalSaunaRevenue = saunaBookings.reduce((sum, s) => sum + getSaunaEarnedAmount(s), 0);
+
+  const handleOpenRoomConfirm = (b: Booking) => {
+    const catResolved = getCategoryPriceStatus(b.roomType, roomsData).price;
+    const price = b.price && b.price > 0 ? b.price : (catResolved ?? 0);
+    const needsPrice = !b.price || b.price <= 0 || !b.amount || b.amount <= 0;
+    const days = b.days || 1;
+    const rooms = b.numberOfRooms || 1;
+    const suggestedPrice = price > 0 ? price : 0;
+    const suggestedAmt =
+      b.amount && b.amount > 0 && !needsPrice
+        ? b.amount
+        : suggestedPrice > 0
+        ? Math.max(0, days * suggestedPrice * rooms - (b.discount || 0))
+        : 0;
+    const cat = ROOM_CATEGORIES.find((c) => roomMatchesCategory(b.roomType, c));
+    const defaultRoomId =
+      roomsData.find(
+        (r) =>
+          r.status === "Available" &&
+          (r.type.toLowerCase().trim() === b.roomType.toLowerCase().trim() ||
+            (cat ? roomMatchesCategory(r.type, cat) : false))
+      )?.id || "";
+    const initialPayStatus: "Full Paid" | "Partially Paid" | "Not Yet Paid" =
+      b.paymentStatus || "Not Yet Paid";
+    const initialAdv =
+      b.advancePaid !== undefined
+        ? b.advancePaid
+        : initialPayStatus === "Full Paid"
+        ? suggestedAmt
+        : 0;
+    setFixingRoomBooking(b);
+    setRoomFixForm({
+      price: String(suggestedPrice),
+      amount: String(suggestedAmt),
+      roomAssigned: defaultRoomId,
+      paymentStatus: initialPayStatus,
+      advancePaid: String(initialAdv),
+      paymentMethod: b.paymentMethod || "Cash",
+    });
+  };
+
+  const handleOpenEventFix = (cb: ConferenceBooking) => {
+    setFixingEvent(cb);
+    setEventFixForm({
+      amount: String(cb.amount || 0),
+      paymentMethod: cb.paymentMethod || "Cash",
+      paymentStatus: cb.paymentStatus || "Not Yet Paid",
+      status: cb.status === "Pending" ? "Confirmed" : cb.status,
+    });
+  };
 
   const handleOpenFixModal = (booking: SaunaBooking) => {
     setFixingSauna(booking);
@@ -423,614 +506,190 @@ export default function ReceptionistDashboardPage() {
           
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-10">
             {[
-              { label: d.totalRooms, value: roomsData.length, col: "text-black", filterValue: null },
-              { label: d.available, value: displayAvailable, col: "text-green-500", filterValue: "Available" },
-              { label: d.occupied, value: displayOccupied, col: "text-blue-500", filterValue: "Occupied" },
-              { label: d.booked, value: displayBooked, col: "text-purple-500", filterValue: "Booked" },
+              { label: d.totalRooms, value: roomsData.length, col: "text-black" },
+              { label: d.available, value: displayAvailable, col: "text-green-500" },
+              { label: d.occupied, value: displayOccupied, col: "text-blue-500" },
+              { label: d.booked, value: displayBooked, col: "text-purple-500" },
             ].map((s, i) => (
-              <div key={i} onClick={() => setRoomFilter(s.filterValue)} className={`bg-white p-5 rounded-2xl border-2 shadow-sm cursor-pointer transition-all hover:scale-105 ${roomFilter === s.filterValue ? 'border-gold ring-4 ring-gold/20' : 'border-gray-100'}`}>
+              <div key={i} className="bg-white p-5 rounded-2xl border-2 border-gray-100 shadow-sm">
                 <p className="text-xs text-gray-400 font-bold uppercase tracking-widest mb-1">{s.label}</p>
                 <p className={`text-3xl font-black ${s.col}`}>{s.value}</p>
               </div>
             ))}
           </div>
 
-          {/* Room Rates Management (Reception Input for 4 Categories) */}
-          <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-[0_20px_50px_rgba(0,0,0,0.05)] p-6 mb-10">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-gray-100">
-              <div>
-                <div className="flex items-center gap-2">
-                  <DollarSign size={20} className="text-gold" />
-                  <h2 className="text-xl font-black text-black">Room Pricing Control (Reception Rates)</h2>
-                </div>
-                <p className="text-xs text-gray-500 font-medium mt-1">
-                  Adjust per-night prices for the 4 categories. Rates immediately synchronize with the Homepage and Checkout page.
-                </p>
-              </div>
-              <span className="text-[10px] font-black uppercase tracking-wider bg-gold/15 text-black px-3 py-1.5 rounded-xl border border-gold/30">
-                Live Dynamic Sync
-              </span>
-            </div>
+          {/* 3-Panel Pending Bookings Hub (Rooms, Conference, Sauna from Bookings) */}
+          <PendingBookingsHub
+            onConfirmRoom={handleOpenRoomConfirm}
+            onFixEvent={handleOpenEventFix}
+            onFixSauna={handleOpenFixModal}
+            onOpenSaunaDesk={() => setActiveTab("sauna")}
+          />
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {ROOM_CATEGORIES.map((cat) => {
-                const st = getCategoryPriceStatus(cat.id, roomsData);
-                return (
-                  <div
-                    key={cat.id}
-                    className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
-                      !st.isFixed
-                        ? "border-amber-200 bg-amber-50/40 hover:border-amber-400"
-                        : st.hasMismatch
-                        ? "border-orange-200 bg-orange-50/30 hover:border-gold"
-                        : "border-gray-100 bg-gray-50/50 hover:border-gold hover:bg-white"
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">
-                          {st.matchingRooms.length} room{st.matchingRooms.length === 1 ? "" : "s"}
-                        </span>
-                        {!st.isFixed ? (
-                          <span className="text-xs font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded border border-amber-300">
-                            Not Fixed
-                          </span>
-                        ) : st.hasMismatch ? (
-                          <span className="text-xs font-bold text-orange-800 bg-orange-100 px-2 py-0.5 rounded border border-orange-300">
-                            Needs Sync
-                          </span>
-                        ) : (
-                          <span className="text-xs font-bold text-green-700 bg-green-50 px-2 py-0.5 rounded border border-green-200">
-                            Fixed
-                          </span>
-                        )}
-                      </div>
-                      <h3 className="font-heading font-black text-lg text-black mb-1">
-                        {cat.name}
-                      </h3>
-                      {st.isFixed && st.price !== null ? (
-                        <p className="text-2xl font-black text-black mb-4">
-                          RWF {st.price.toLocaleString()}
-                          <span className="text-xs font-medium text-gray-500"> / night</span>
-                        </p>
-                      ) : (
-                        <p className="text-lg font-black text-amber-700 mb-4">
-                          Price Not Fixed
-                        </p>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={st.matchingRooms.length === 0}
-                      onClick={() => handleOpenRateModal(cat)}
-                      title={
-                        st.matchingRooms.length === 0
-                          ? "Add a room in this category using Rooms Status -> Add Room first"
-                          : `Set nightly rate for ${cat.name}`
-                      }
-                      className={`w-full py-2.5 px-4 text-xs font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5 ${
-                        st.matchingRooms.length === 0
-                          ? "bg-gray-200 text-gray-500 cursor-not-allowed"
-                          : "bg-black hover:bg-gold hover:text-black text-white cursor-pointer"
-                      }`}
-                    >
-                      <Edit2 size={13} />{" "}
-                      {st.matchingRooms.length === 0 ? "Add Room First" : "Set Price Rate"}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Room Grid */}
-          <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-[0_20px_50px_rgba(0,0,0,0.05)] overflow-hidden mb-10">
+          {/* Guest Check-In Form */}
+          <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-[0_20px_50px_rgba(0,0,0,0.05)] overflow-hidden relative mb-10">
+            <div className="absolute top-0 left-0 w-full h-1 bg-gold"></div>
             <div className="p-6 border-b-2 border-gray-100 bg-gray-50/50 flex items-center gap-3">
-              <BedDouble size={20} className="text-gold" />
-              <h2 className="text-xl font-black text-black">{d.roomStatusGrid}</h2>
+              <ClipboardList size={20} className="text-gold" />
+              <h2 className="text-xl font-black text-black">{d.newGuestCheckIn}</h2>
             </div>
-            <div className="p-6 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-              {roomsData.filter(room => roomFilter ? room.status === roomFilter : true).map((room) => {
-                const rPrice = room.price || 0;
-                return (
-                  <div
-                    key={room.id}
-                    onClick={() => {
-                      setSelectedRoomId(room.id);
-                      setRoomPriceEdit(String(room.price ?? 0));
-                    }}
-                    className={`p-4 rounded-2xl border text-center cursor-pointer transition-transform hover:scale-105 ${statusColor[room.status] ?? "bg-gray-50 text-gray-500 border-gray-200"}`}
-                  >
-                    {/* Price on top of card */}
-                    <div className="mb-2.5">
-                      {rPrice > 0 ? (
-                        <span className="inline-block px-2.5 py-1 bg-white/95 text-black font-black text-xs rounded-xl shadow-sm border border-black/10">
-                          RWF {rPrice.toLocaleString()} <span className="text-[10px] text-gray-500 font-bold">/ night</span>
-                        </span>
-                      ) : (
-                        <span className="inline-block px-2.5 py-1 bg-amber-100 text-amber-900 font-black text-[11px] rounded-xl shadow-xs border border-amber-300">
-                          Price Not Fixed
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-2xl font-black mb-1">{room.id}</p>
-                    <div className="flex items-center justify-center gap-1 text-xs font-bold">
-                      {statusIcon[room.status]}
-                      <span>{room.status}</span>
-                    </div>
-                    <p className="text-xs mt-1 opacity-70 font-medium">{room.type}</p>
-                  </div>
-                );
-              })}
-              {roomsData.filter(room => roomFilter ? room.status === roomFilter : true).length === 0 && (
-                <div className="col-span-full py-8 text-center text-gray-400 font-medium">{d.noRoomsFound}</div>
-              )}
-            </div>
-          </div>
-
-          {/* Pending Room Bookings (Awaiting Confirmation) */}
-          <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-[0_20px_50px_rgba(0,0,0,0.05)] overflow-hidden mb-10">
-            <div className="p-6 border-b-2 border-gray-100 bg-gray-50/50 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <Clock size={20} className="text-amber-500" />
-                <h2 className="text-xl font-black text-black">Pending Room Bookings (Awaiting Confirmation)</h2>
-              </div>
-              <span className="bg-amber-100 text-amber-800 px-3 py-1 rounded-xl text-xs font-black border border-amber-200">
-                {bookings.filter(b => b.status === "Pending").length} Pending
-              </span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-white text-gray-400 border-b-2 border-gray-100">
-                  <tr>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs">Ref ID</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs">Guest</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs">Room &amp; Qty</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs">Price/Night</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs">Dates</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs">Discount</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs">Total Revenue</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {bookings.filter(b => b.status === "Pending").map((b, idx) => {
-                    const catResolved = getCategoryPriceStatus(b.roomType, roomsData).price;
-                    const price = b.price && b.price > 0 ? b.price : (catResolved ?? 0);
-                    const needsPrice = !b.price || b.price <= 0 || !b.amount || b.amount <= 0;
-                    return (
-                      <tr key={`${b.id}-${idx}`} className="hover:bg-gold/5 transition-colors">
-                        <td className="px-6 py-4 font-black text-black">{b.id}</td>
-                        <td className="px-6 py-4">
-                          <p className="font-bold text-black">{b.guestName}</p>
-                          {b.phone && <p className="text-xs text-gray-400">{b.phone}</p>}
-                        </td>
-                        <td className="px-6 py-4 font-medium text-gray-700">{b.numberOfRooms || 1} x {b.roomType}</td>
-                        <td className="px-6 py-4 font-bold text-black">
-                          {price > 0 ? (
-                            <span>RWF {price.toLocaleString()}</span>
-                          ) : (
-                            <span className="inline-block px-2 py-0.5 bg-amber-100 text-amber-800 rounded text-xs font-black border border-amber-200">
-                              Price Pending
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-6 py-4 text-xs font-medium text-gray-600">
-                          {b.checkIn} &rarr; {b.checkOut} ({b.days || 1}d)
-                        </td>
-                        <td className="px-6 py-4 font-medium text-red-500">
-                          {b.discount ? `-RWF ${b.discount.toLocaleString()}` : '0'}
-                        </td>
-                        <td className="px-6 py-4 font-black text-green-600">
-                          {b.amount && b.amount > 0 ? (
-                            `RWF ${b.amount.toLocaleString()}`
-                          ) : (
-                            <span className="text-amber-700 text-xs font-bold italic">Not Fixed</span>
-                          )}
-                        </td>
-                        <td className="px-6 py-4 text-right">
-                          {(() => {
-                            const openConfirmModal = () => {
-                              const days = b.days || 1;
-                              const rooms = b.numberOfRooms || 1;
-                              const suggestedPrice = price > 0 ? price : 0;
-                              const suggestedAmt =
-                                b.amount && b.amount > 0 && !needsPrice
-                                  ? b.amount
-                                  : suggestedPrice > 0
-                                  ? Math.max(0, days * suggestedPrice * rooms - (b.discount || 0))
-                                  : 0;
-                              const cat = ROOM_CATEGORIES.find((c) => roomMatchesCategory(b.roomType, c));
-                              const defaultRoomId =
-                                roomsData.find(
-                                  (r) =>
-                                    r.status === "Available" &&
-                                    (r.type.toLowerCase().trim() === b.roomType.toLowerCase().trim() ||
-                                      (cat ? roomMatchesCategory(r.type, cat) : false))
-                                )?.id || "";
-                              setFixingRoomBooking(b);
-                              setRoomFixForm({
-                                price: String(suggestedPrice),
-                                amount: String(suggestedAmt),
-                                roomAssigned: defaultRoomId,
-                              });
-                            };
-                            return needsPrice ? (
-                              <button
-                                onClick={openConfirmModal}
-                                className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all shadow-sm cursor-pointer"
-                              >
-                                <Edit2 size={13} /> Fix Price &amp; Confirm
-                              </button>
-                            ) : (
-                              <button
-                                onClick={openConfirmModal}
-                                className="inline-flex items-center gap-1.5 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all shadow-sm cursor-pointer"
-                              >
-                                <CheckCircle size={14} /> Confirm &amp; Assign
-                              </button>
-                            );
-                          })()}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {bookings.filter(b => b.status === "Pending").length === 0 && (
-                    <tr>
-                      <td colSpan={8} className="px-6 py-8 text-center text-gray-400 font-medium">
-                        No pending room bookings waiting for confirmation.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Pending Sauna Bookings (Controlled & Priced by Receptionist) */}
-          <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-[0_20px_50px_rgba(0,0,0,0.05)] overflow-hidden mb-10">
-            <div className="p-6 border-b-2 border-gray-100 bg-amber-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2 bg-amber-500 text-white rounded-xl shadow-sm">
-                  <Flame size={20} />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-xl font-black text-black">Pending Sauna Bookings</h2>
-                    <span className="text-xs bg-amber-200 text-amber-900 font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
-                      Price to be Fixed
-                    </span>
-                  </div>
-                  <p className="text-xs text-gray-500 font-medium">
-                    Webform reservations waiting for Sauna Controller (Receptionist) price fixing &amp; confirmation
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={() => setActiveTab("sauna")}
-                  className="text-xs font-bold text-amber-700 bg-amber-100 hover:bg-amber-200 px-3.5 py-2 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Flame size={14} /> Open Sauna Controller Desk &rarr;
-                </button>
-                <span className="bg-red-500 text-white px-3 py-1 rounded-xl text-xs font-black shadow-sm">
-                  {pendingSaunaCount} Pending
-                </span>
-              </div>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-white text-gray-400 border-b-2 border-gray-100">
-                  <tr>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs">Ref ID</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs">Guest &amp; Phone</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs">Session &amp; People</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs">Date &amp; Time Slot</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs">Room / Notes</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs">Current Pricing</th>
-                    <th className="px-6 py-4 font-bold uppercase tracking-widest text-xs text-right">Controller Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {saunaBookings.filter(s => s.status === "Pending").map((s, idx) => (
-                    <tr key={`${s.id || "sauna"}-${idx}`} className="hover:bg-amber-50/30 transition-colors">
-                      <td className="px-6 py-4 font-black text-black">{s.id}</td>
-                      <td className="px-6 py-4">
-                        <p className="font-bold text-black">{s.guestName}</p>
-                        <p className="text-xs text-gray-400 font-medium">{s.phone}</p>
-                      </td>
-                      <td className="px-6 py-4">
-                        <span className="font-bold text-gray-800 block text-xs">{s.sessionType}</span>
-                        <span className="text-xs text-gray-400 font-medium">{s.guests} Person(s)</span>
-                      </td>
-                      <td className="px-6 py-4 text-xs font-medium text-gray-600">
-                        <span className="font-bold block text-black">{s.date}</span>
-                        <span>{s.timeSlot}</span>
-                      </td>
-                      <td className="px-6 py-4 text-xs">
-                        {s.roomNumber && <span className="inline-block px-2 py-0.5 bg-blue-50 text-blue-700 font-bold rounded mb-1">{s.roomNumber}</span>}
-                        {s.notes ? <p className="text-gray-500 italic max-w-xs truncate" title={s.notes}>&ldquo;{s.notes}&rdquo;</p> : <span className="text-gray-400">-</span>}
-                      </td>
-                      <td className="px-6 py-4">
-                        <span className="inline-block px-2.5 py-1 bg-amber-100 text-amber-800 rounded-lg text-xs font-black border border-amber-200">
-                          {s.amount > 0 ? `RWF ${s.amount.toLocaleString()}` : "Price Pending"}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-right">
-                        <button
-                          onClick={() => handleOpenFixModal(s)}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all shadow-sm hover:scale-105 cursor-pointer"
-                        >
-                          <Edit2 size={13} /> Fix Price &amp; Confirm
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                  {saunaBookings.filter(s => s.status === "Pending").length === 0 && (
-                    <tr>
-                      <td colSpan={7} className="px-6 py-8 text-center text-gray-400 font-medium">
-                        No pending sauna bookings awaiting price confirmation.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 mb-10">
-            {/* Conference Bookings */}
-            <div id="events" className="bg-white rounded-3xl border-2 border-gray-100 shadow-[0_20px_50px_rgba(0,0,0,0.05)] overflow-hidden">
-              <div className="p-6 border-b-2 border-gray-100 bg-gray-50/50 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <Calendar size={20} className="text-gold" />
-                  <h2 className="text-xl font-black text-black">{d.upcomingEvents}</h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setNewEventModal(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-black hover:bg-gold hover:text-black text-white rounded-xl font-bold text-xs transition-colors cursor-pointer"
-                >
-                  <Plus size={14} /> New Event
-                </button>
-              </div>
-              <div className="divide-y divide-gray-100">
-                {conferenceBookings.slice(0, 6).map((cb, idx) => (
-                  <div key={`${cb.id || "event"}-${idx}`} className="px-6 py-4 hover:bg-gold/5 transition-colors">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <p className="font-bold text-black text-sm">{cb.contactName}</p>
-                          <span className="text-[11px] font-bold text-gray-400">({cb.id})</span>
-                        </div>
-                        <p className="text-xs text-gray-500 font-medium">{cb.phone} · {cb.date}</p>
-                        <p className="text-xs text-gray-400 mt-0.5">{cb.eventType} — {cb.guests} guests</p>
-                        <div className="mt-1 flex items-center gap-2 flex-wrap">
-                          {cb.amount && cb.amount > 0 ? (
-                            <span className="text-xs font-black text-green-700 bg-green-50 px-2 py-0.5 rounded border border-green-200">
-                              RWF {cb.amount.toLocaleString()} ({cb.paymentStatus || "Not Yet Paid"})
-                            </span>
-                          ) : (
-                            <span className="text-[11px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded border border-amber-200">
-                              Price Pending
-                            </span>
-                          )}
-                        </div>
-                        {cb.requirements && (
-                          <p className="text-xs text-gray-400 italic mt-0.5 truncate" title={cb.requirements}>
-                            &ldquo;{cb.requirements}&rdquo;
-                          </p>
-                        )}
-                      </div>
-                      <div className="flex flex-col items-end gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFixingEvent(cb);
-                            setEventFixForm({
-                              amount: String(cb.amount || 0),
-                              paymentMethod: cb.paymentMethod || "Cash",
-                              paymentStatus: cb.paymentStatus || "Not Yet Paid",
-                              status: cb.status,
-                            });
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-[11px] font-black uppercase tracking-wider cursor-pointer"
-                        >
-                          <Edit2 size={11} /> {cb.amount && cb.amount > 0 ? "Edit Price" : "Fix Price"}
-                        </button>
-                        <select
-                          value={cb.status}
-                          onChange={(e) => {
-                            const newStatus = e.target.value as "Pending" | "Confirmed" | "Declined";
-                            updateConferenceBooking(cb.id, { status: newStatus });
-                          }}
-                          className={`text-xs font-black px-2.5 py-1 rounded-lg uppercase tracking-wider cursor-pointer outline-none border ${
-                            cb.status === "Confirmed"
-                              ? "bg-green-100 text-green-700 border-green-200"
-                              : cb.status === "Pending"
-                              ? "bg-orange-100 text-orange-700 border-orange-200"
-                              : "bg-red-100 text-red-700 border-red-200"
-                          }`}
-                        >
-                          <option value="Confirmed">Confirmed</option>
-                          <option value="Pending">Pending</option>
-                          <option value="Declined">Declined</option>
-                        </select>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-                {conferenceBookings.length === 0 && <p className="px-6 py-8 text-center text-gray-400 font-medium">{d.noEvents}</p>}
-              </div>
-            </div>
-
-            {/* Guest Check-In Form */}
-            <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-[0_20px_50px_rgba(0,0,0,0.05)] overflow-hidden relative">
-              <div className="absolute top-0 left-0 w-full h-1 bg-gold"></div>
-              <div className="p-6 border-b-2 border-gray-100 bg-gray-50/50 flex items-center gap-3">
-                <ClipboardList size={20} className="text-gold" />
-                <h2 className="text-xl font-black text-black">{d.newGuestCheckIn}</h2>
-              </div>
-              <div className="p-6">
-                <AnimatePresence>
-                  {formStatus === "success" && (
-                    <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="mb-4 p-4 bg-green-50 border border-green-200 rounded-xl flex items-center gap-3 text-green-700 font-bold text-sm">
-                      <CheckCircle size={18} />
-                      {d.guestCheckedIn}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-                <form onSubmit={handleCheckIn} className="space-y-4">
-                  <div className="flex flex-col gap-4">
-                    <div>
-                      <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">
-                        Link Existing Booking (Optional)
-                      </label>
-                      <select
-                        value={linkedBookingId}
-                        onChange={(e) => {
-                          const bid = e.target.value;
-                          setLinkedBookingId(bid);
-                          if (!bid) return;
-                          const b = bookings.find((bk) => bk.id === bid);
-                          if (b) {
-                            const cat = ROOM_CATEGORIES.find((c) => roomMatchesCategory(b.roomType, c));
-                            const candidateRoom = roomsData.find(
-                              (r) =>
-                                (r.status === "Booked" || r.status === "Available") &&
-                                (r.type.toLowerCase().trim() === b.roomType.toLowerCase().trim() ||
-                                  (cat ? roomMatchesCategory(r.type, cat) : false))
-                            );
-                            setForm((prev) => ({
-                              ...prev,
-                              fullName: b.guestName || prev.fullName,
-                              phone: b.phone || prev.phone,
-                              checkIn: b.checkIn || prev.checkIn,
-                              checkOut: b.checkOut || prev.checkOut,
-                              discount: String(b.discount || 0),
-                              amountPaid: b.advancePaid && b.advancePaid > 0 ? String(b.advancePaid) : prev.amountPaid,
-                              roomAssigned: candidateRoom?.id || prev.roomAssigned,
-                            }));
-                          }
-                        }}
-                        className={`${inputClass} appearance-none`}
-                      >
-                        <option value="">Walk-in / No Linked Booking</option>
-                        {bookings
-                          .filter((b) => b.status === "Pending" || b.status === "Confirmed")
-                          .map((b, idx) => (
-                            <option key={`${b.id || "booking"}-${idx}`} value={b.id}>
-                              {b.id} — {b.guestName} ({b.roomType}, {b.status})
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.fullName}</label>
-                      <input required type="text" value={form.fullName} onChange={e => setForm({...form, fullName: e.target.value})} className={inputClass} placeholder={d.fullName} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.idPassport}</label>
-                      <input required type="text" value={form.idNumber} onChange={e => setForm({...form, idNumber: e.target.value})} className={inputClass} placeholder={d.idPassport} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.phone}</label>
-                      <input required type="tel" value={form.phone} onChange={e => setForm({...form, phone: e.target.value})} className={inputClass} placeholder="+250..." />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.nationality}</label>
-                      <input required type="text" value={form.nationality} onChange={e => setForm({...form, nationality: e.target.value})} className={inputClass} placeholder={d.nationality} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.roomNo}</label>
-                      <select required value={form.roomAssigned} onChange={e => setForm({...form, roomAssigned: e.target.value, customRate: ""})} className={`${inputClass} appearance-none`}>
-                        <option value="">{d.selectRoom}</option>
-                        {roomsData.filter(r => r.status === "Available" || r.status === "Booked").map(r => {
-                          const catPrice = getCategoryPriceStatus(r.type, roomsData).price;
-                          const rPrice = r.price !== undefined && r.price > 0 ? r.price : catPrice;
-                          return (
-                            <option key={r.id} value={r.id}>
-                              {r.id} — {r.type} ({r.status === "Booked" ? "Booked · " : ""}{rPrice && rPrice > 0 ? `RWF ${rPrice.toLocaleString()}/night` : "Price Not Fixed"})
-                            </option>
+            <div className="p-6">
+              <AnimatePresence>
+                {formStatus === "success" && (
+                  <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="mb-4 p-4 bg-green-50 border border-green-200 rounded-xl flex items-center gap-3 text-green-700 font-bold text-sm">
+                    <CheckCircle size={18} />
+                    {d.guestCheckedIn}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+              <form onSubmit={handleCheckIn} className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div className="md:col-span-2 lg:col-span-3">
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">
+                      Link Existing Booking (Optional)
+                    </label>
+                    <select
+                      value={linkedBookingId}
+                      onChange={(e) => {
+                        const bid = e.target.value;
+                        setLinkedBookingId(bid);
+                        if (!bid) return;
+                        const b = bookings.find((bk) => bk.id === bid);
+                        if (b) {
+                          const cat = ROOM_CATEGORIES.find((c) => roomMatchesCategory(b.roomType, c));
+                          const candidateRoom = roomsData.find(
+                            (r) =>
+                              (r.status === "Booked" || r.status === "Available") &&
+                              (r.type.toLowerCase().trim() === b.roomType.toLowerCase().trim() ||
+                                (cat ? roomMatchesCategory(r.type, cat) : false))
                           );
-                        })}
-                      </select>
-                    </div>
-                    {form.roomAssigned && selectedRoomFixedPrice === null && (
-                      <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl space-y-2">
-                        <p className="text-xs font-bold text-amber-900">
-                          This room does not have a fixed price in the dashboard yet. Enter nightly rate:
-                        </p>
-                        <input
-                          required
-                          type="number"
-                          min="1"
-                          value={form.customRate}
-                          onChange={e => setForm({ ...form, customRate: e.target.value })}
-                          className={inputClass}
-                          placeholder="Nightly Rate (RWF)"
-                        />
-                      </div>
-                    )}
-                    <div>
-                      <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.checkInDate}</label>
-                      <input required type="date" value={form.checkIn} onChange={e => setForm({...form, checkIn: e.target.value})} className={inputClass} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.checkOutDate}</label>
-                      <input required type="date" value={form.checkOut} min={form.checkIn} onChange={e => setForm({...form, checkOut: e.target.value})} className={inputClass} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Discount (RWF)</label>
-                      <input type="number" min="0" value={form.discount} onChange={e => setForm({...form, discount: e.target.value})} className={inputClass} placeholder="0" />
-                    </div>
-
-                    {form.roomAssigned && (
-                      <div className="p-3 bg-gray-100 rounded-xl text-xs space-y-1 font-bold text-gray-700">
-                        <div className="flex justify-between">
-                          <span>Room Rate:</span>
-                          <span>RWF {currentFormRoomPrice.toLocaleString()} / night × {currentFormDays} day(s)</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>Subtotal:</span>
-                          <span>RWF {(currentFormDays * currentFormRoomPrice).toLocaleString()}</span>
-                        </div>
-                        {currentFormDiscount > 0 && (
-                          <div className="flex justify-between text-red-600">
-                            <span>Discount:</span>
-                            <span>-RWF {currentFormDiscount.toLocaleString()}</span>
-                          </div>
-                        )}
-                        <div className="flex justify-between text-black font-black text-sm pt-1 border-t border-gray-200">
-                          <span>Total Revenue:</span>
-                          <span className="text-green-600">RWF {currentFormCalculatedRevenue.toLocaleString()}</span>
-                        </div>
-                      </div>
-                    )}
-
-                    <div>
-                      <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.guestCount || "Guests"}</label>
-                      <input required type="number" min="1" max="10" value={form.guestCount} onChange={e => setForm({...form, guestCount: e.target.value})} className={inputClass} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.amountPaid || "Amount Paid (RWF)"}</label>
-                      <input required type="number" min="0" value={form.amountPaid} onChange={e => setForm({...form, amountPaid: e.target.value})} className={inputClass} placeholder={String(currentFormCalculatedRevenue)} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.paymentMethod || "Payment Method"}</label>
-                      <select required value={form.paymentMethod} onChange={e => setForm({...form, paymentMethod: e.target.value})} className={`${inputClass} appearance-none`}>
-                        <option value="Cash">Cash</option>
-                        <option value="Mobile Money">Mobile Money</option>
-                        <option value="Card">Card</option>
-                      </select>
-                    </div>
+                          setForm((prev) => ({
+                            ...prev,
+                            fullName: b.guestName || prev.fullName,
+                            phone: b.phone || prev.phone,
+                            checkIn: b.checkIn || prev.checkIn,
+                            checkOut: b.checkOut || prev.checkOut,
+                            discount: String(b.discount || 0),
+                            amountPaid: b.advancePaid && b.advancePaid > 0 ? String(b.advancePaid) : prev.amountPaid,
+                            roomAssigned: candidateRoom?.id || prev.roomAssigned,
+                          }));
+                        }
+                      }}
+                      className={`${inputClass} appearance-none`}
+                    >
+                      <option value="">Walk-in / No Linked Booking</option>
+                      {bookings
+                        .filter((b) => b.status === "Pending" || b.status === "Confirmed")
+                        .map((b, idx) => (
+                          <option key={`${b.id || "booking"}-${idx}`} value={b.id}>
+                            {b.id} — {b.guestName} ({b.roomType}, {b.status})
+                          </option>
+                        ))}
+                    </select>
                   </div>
-                  <button type="submit" disabled={formStatus === "submitting"} className="w-full bg-black hover:bg-gray-900 text-white py-3.5 rounded-xl font-bold transition-all shadow-md hover:shadow-[0_10px_20px_rgba(251,191,36,0.2)] disabled:opacity-70 flex items-center justify-center gap-2">
-                    {formStatus === "submitting" ? <span className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></span> : d.checkInGuest}
-                  </button>
-                </form>
-              </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.fullName}</label>
+                    <input required type="text" value={form.fullName} onChange={e => setForm({...form, fullName: e.target.value})} className={inputClass} placeholder={d.fullName} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.idPassport}</label>
+                    <input required type="text" value={form.idNumber} onChange={e => setForm({...form, idNumber: e.target.value})} className={inputClass} placeholder={d.idPassport} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.phone}</label>
+                    <input required type="tel" value={form.phone} onChange={e => setForm({...form, phone: e.target.value})} className={inputClass} placeholder="+250..." />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.nationality}</label>
+                    <input required type="text" value={form.nationality} onChange={e => setForm({...form, nationality: e.target.value})} className={inputClass} placeholder={d.nationality} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.roomNo}</label>
+                    <select required value={form.roomAssigned} onChange={e => setForm({...form, roomAssigned: e.target.value, customRate: ""})} className={`${inputClass} appearance-none`}>
+                      <option value="">{d.selectRoom}</option>
+                      {roomsData.filter(r => r.status === "Available" || r.status === "Booked").map(r => {
+                        const catPrice = getCategoryPriceStatus(r.type, roomsData).price;
+                        const rPrice = r.price !== undefined && r.price > 0 ? r.price : catPrice;
+                        return (
+                          <option key={r.id} value={r.id}>
+                            {r.id} — {r.type} ({r.status === "Booked" ? "Booked · " : ""}{rPrice && rPrice > 0 ? `RWF ${rPrice.toLocaleString()}/night` : "Price Not Fixed"})
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.guestCount || "Guests"}</label>
+                    <input required type="number" min="1" max="10" value={form.guestCount} onChange={e => setForm({...form, guestCount: e.target.value})} className={inputClass} />
+                  </div>
+                  {form.roomAssigned && selectedRoomFixedPrice === null && (
+                    <div className="md:col-span-2 lg:col-span-3 p-3 bg-amber-50 border border-amber-300 rounded-xl space-y-2">
+                      <p className="text-xs font-bold text-amber-900">
+                        This room does not have a fixed price in the dashboard yet. Enter nightly rate:
+                      </p>
+                      <input
+                        required
+                        type="number"
+                        min="1"
+                        value={form.customRate}
+                        onChange={e => setForm({ ...form, customRate: e.target.value })}
+                        className={inputClass}
+                        placeholder="Nightly Rate (RWF)"
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.checkInDate}</label>
+                    <input required type="date" value={form.checkIn} onChange={e => setForm({...form, checkIn: e.target.value})} className={inputClass} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.checkOutDate}</label>
+                    <input required type="date" value={form.checkOut} min={form.checkIn} onChange={e => setForm({...form, checkOut: e.target.value})} className={inputClass} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">Discount (RWF)</label>
+                    <input type="number" min="0" value={form.discount} onChange={e => setForm({...form, discount: e.target.value})} className={inputClass} placeholder="0" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.amountPaid || "Amount Paid (RWF)"}</label>
+                    <input required type="number" min="0" value={form.amountPaid} onChange={e => setForm({...form, amountPaid: e.target.value})} className={inputClass} placeholder={String(currentFormCalculatedRevenue)} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wider">{d.paymentMethod || "Payment Method"}</label>
+                    <select required value={form.paymentMethod} onChange={e => setForm({...form, paymentMethod: e.target.value})} className={`${inputClass} appearance-none`}>
+                      <option value="Cash">Cash</option>
+                      <option value="Mobile Money">Mobile Money</option>
+                      <option value="Card">Card</option>
+                    </select>
+                  </div>
+
+                  {form.roomAssigned && (
+                    <div className="md:col-span-2 lg:col-span-3 p-3 bg-gray-100 rounded-xl text-xs space-y-1 font-bold text-gray-700">
+                      <div className="flex justify-between">
+                        <span>Room Rate:</span>
+                        <span>RWF {currentFormRoomPrice.toLocaleString()} / night × {currentFormDays} day(s)</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Subtotal:</span>
+                        <span>RWF {(currentFormDays * currentFormRoomPrice).toLocaleString()}</span>
+                      </div>
+                      {currentFormDiscount > 0 && (
+                        <div className="flex justify-between text-red-600">
+                          <span>Discount:</span>
+                          <span>-RWF {currentFormDiscount.toLocaleString()}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between text-black font-black text-sm pt-1 border-t border-gray-200">
+                        <span>Total Revenue:</span>
+                        <span className="text-green-600">RWF {currentFormCalculatedRevenue.toLocaleString()}</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <button type="submit" disabled={formStatus === "submitting"} className="w-full bg-black hover:bg-gray-900 text-white py-3.5 rounded-xl font-bold transition-all shadow-md hover:shadow-[0_10px_20px_rgba(251,191,36,0.2)] disabled:opacity-70 flex items-center justify-center gap-2">
+                  {formStatus === "submitting" ? <span className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></span> : d.checkInGuest}
+                </button>
+              </form>
             </div>
           </div>
 
@@ -1147,6 +806,12 @@ export default function ReceptionistDashboardPage() {
           </div>
 
           {/* Sauna Controller Desk Toolbar & Filter */}
+          {(() => {
+            const saunaFilteredList = saunaBookings.filter((s) =>
+              saunaFilter === "all" ? true : s.status === saunaFilter
+            );
+            const saunaPaged = paginateSlice(saunaFilteredList, saunaDeskPage, 5);
+            return (
           <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-[0_20px_50px_rgba(0,0,0,0.05)] overflow-hidden">
             <div className="p-6 md:p-8 border-b-2 border-gray-100 bg-gray-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3">
@@ -1163,7 +828,10 @@ export default function ReceptionistDashboardPage() {
                   {(["all", "Pending", "Confirmed", "Completed"] as const).map((st) => (
                     <button
                       key={st}
-                      onClick={() => setSaunaFilter(st)}
+                      onClick={() => {
+                        setSaunaFilter(st);
+                        setSaunaDeskPage(1);
+                      }}
                       className={`px-3 py-1.5 rounded-lg capitalize transition-all cursor-pointer ${
                         saunaFilter === st ? "bg-white text-black shadow-sm font-black" : "text-gray-600 hover:text-black"
                       }`}
@@ -1172,6 +840,12 @@ export default function ReceptionistDashboardPage() {
                     </button>
                   ))}
                 </div>
+                <EmailPaginationBar
+                  totalItems={saunaFilteredList.length}
+                  pageSize={5}
+                  currentPage={saunaPaged.safePage}
+                  onPageChange={setSaunaDeskPage}
+                />
                 <button
                   onClick={() => setNewSaunaModal(true)}
                   className="flex items-center gap-1.5 px-4 py-2 bg-black hover:bg-gray-900 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all shadow-md cursor-pointer"
@@ -1198,9 +872,7 @@ export default function ReceptionistDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {saunaBookings
-                    .filter(s => saunaFilter === "all" ? true : s.status === saunaFilter)
-                    .map((s, idx) => (
+                  {saunaPaged.items.map((s, idx) => (
                       <tr key={`${s.id || "sauna"}-${idx}`} className="hover:bg-amber-50/20 transition-colors">
                         <td className="px-6 py-4 font-black text-black">{s.id}</td>
                         <td className="px-6 py-4">
@@ -1301,7 +973,7 @@ export default function ReceptionistDashboardPage() {
                         </td>
                       </tr>
                     ))}
-                  {saunaBookings.filter(s => saunaFilter === "all" ? true : s.status === saunaFilter).length === 0 && (
+                  {saunaFilteredList.length === 0 && (
                     <tr>
                       <td colSpan={9} className="px-6 py-12 text-center text-gray-400 font-medium">
                         No sauna bookings match this filter.
@@ -1312,6 +984,8 @@ export default function ReceptionistDashboardPage() {
               </table>
             </div>
           </div>
+            );
+          })()}
         </motion.div>
       )}
 
@@ -1325,7 +999,9 @@ export default function ReceptionistDashboardPage() {
               isDateInPeriod(b.advanceDate, reportPeriod, reportDate))
         );
         const pEvents = conferenceBookings.filter(
-          (c) => c.status === "Confirmed" && isDateInPeriod(c.date, reportPeriod, reportDate)
+          (c) =>
+            (c.status === "Confirmed" || c.status === "Completed") &&
+            isDateInPeriod(c.date, reportPeriod, reportDate)
         );
         const pSauna = saunaBookings.filter(
           (s) => isActiveSaunaSession(s.status) && isDateInPeriod(s.date, reportPeriod, reportDate)
@@ -1334,15 +1010,18 @@ export default function ReceptionistDashboardPage() {
           isDateInPeriod(h.date, reportPeriod, reportDate)
         );
 
+        const pCheckedOutRooms = pBookings.filter(isCheckedOutRoomBooking);
+        const pCheckedOutGuests = pCheckedOutRooms.reduce(
+          (sum, b) => sum + getRoomGuestCount(b),
+          0
+        );
+
         const roomAmt = pBookings.reduce((s, b) => s + (b.amount || 0), 0);
-        const eventsAmt = pEvents.reduce((s, c) => s + ((c as any).amount || 0), 0);
+        const eventsAmt = pEvents.reduce((s, c) => s + (Number(c.amount) || 0), 0);
         const saunaAmt = pSauna.reduce((s, b) => s + getSaunaEarnedAmount(b), 0);
         const posAmt = pPos.reduce((s, h) => s + (h.totalSales || 0), 0);
         const totalAmt = roomAmt + eventsAmt + saunaAmt + posAmt;
-        const guestsTotal =
-          pBookings.length +
-          pEvents.reduce((s, c) => s + (c.guests || 0), 0) +
-          pSauna.reduce((s, b) => s + (b.guests || 1), 0);
+        const guestsTotal = pCheckedOutGuests;
 
         return (
           <>
@@ -1380,10 +1059,20 @@ export default function ReceptionistDashboardPage() {
                 </div>
               </div>
               <div className="p-6 md:p-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-                <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
-                  <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">{d.totalGuests}</p>
+                <button
+                  type="button"
+                  onClick={() => setShowPeriodCheckedOutModal(true)}
+                  className="text-left bg-gray-50 hover:bg-amber-50/60 border border-gray-100 hover:border-gold rounded-2xl p-4 transition-all cursor-pointer group"
+                >
+                  <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider flex items-center justify-between">
+                    <span>{d.totalGuests}</span>
+                    <ArrowRight size={13} className="text-gray-300 group-hover:text-gold transition-colors" />
+                  </p>
                   <p className="text-2xl font-black text-black mt-1">{guestsTotal}</p>
-                </div>
+                  <p className="text-[11px] font-bold text-amber-700 mt-0.5">
+                    {pCheckedOutRooms.length} room{pCheckedOutRooms.length === 1 ? "" : "s"} checked out
+                  </p>
+                </button>
                 <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4">
                   <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">{d.roomBookings}</p>
                   <p className="text-2xl font-black text-black mt-1">{pBookings.length}</p>
@@ -1421,57 +1110,74 @@ export default function ReceptionistDashboardPage() {
                 <div className="text-center py-10 text-gray-400 font-medium">No performance data available yet.</div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  {generatedReports.map((report, idx) => (
-                    <div key={idx} className="bg-white border-2 border-gray-100 rounded-2xl p-6 shadow-sm hover:border-gold hover:shadow-lg transition-all group">
+                  {generatedReports.map((report) => (
+                    <button
+                      type="button"
+                      key={report.monthKey}
+                      onClick={() => {
+                        setMonthModalTab("checkedOut");
+                        setSelectedMonthReport(report);
+                      }}
+                      className="text-left w-full bg-white border-2 border-gray-100 rounded-2xl p-6 shadow-sm hover:border-gold hover:shadow-lg hover:-translate-y-0.5 transition-all group cursor-pointer"
+                    >
                       <h3 className="text-lg font-black text-black mb-4 flex items-center justify-between">
-                        {report.month}
-                      <TrendingUp size={18} className="text-green-500 opacity-0 group-hover:opacity-100 transition-opacity" />
-                    </h3>
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2 text-gray-500">
-                          <Users size={16} /> <span className="font-bold text-sm">{d.totalGuests}</span>
+                        <span>{report.month}</span>
+                        <TrendingUp size={18} className="text-green-500 opacity-60 group-hover:opacity-100 transition-opacity" />
+                      </h3>
+                      <div className="space-y-4">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-gray-500">
+                            <Users size={16} /> <span className="font-bold text-sm">Checked-Out Guests</span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-black text-black">{report.checkedOutGuests}</span>
+                            <span className="text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded">
+                              {report.checkedOutRooms.length} rooms
+                            </span>
+                          </div>
                         </div>
-                        <span className="font-black text-black">{report.totalGuests}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2 text-gray-500">
-                          <BedDouble size={16} /> <span className="font-bold text-sm">{d.roomBookings}</span>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2 text-gray-500">
+                            <BedDouble size={16} /> <span className="font-bold text-sm">{d.roomBookings}</span>
+                          </div>
+                          <span className="font-black text-black">{report.bookings}</span>
                         </div>
-                        <span className="font-black text-black">{report.bookings}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2 text-gray-500">
-                          <Calendar size={16} /> <span className="font-bold text-sm">{d.eventsHosted}</span>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2 text-gray-500">
+                            <Calendar size={16} /> <span className="font-bold text-sm">{d.eventsHosted}</span>
+                          </div>
+                          <span className="font-black text-black">{report.events}</span>
                         </div>
-                        <span className="font-black text-black">{report.events}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2 text-gray-500">
-                          <Flame size={16} /> <span className="font-bold text-sm">Sauna Sessions</span>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2 text-gray-500">
+                            <Flame size={16} /> <span className="font-bold text-sm">Sauna Sessions</span>
+                          </div>
+                          <span className="font-black text-black">
+                            {report.saunaCount} (RWF {(report.saunaAmount || 0).toLocaleString()})
+                          </span>
                         </div>
-                        <span className="font-black text-black">
-                          {report.saunaCount} (RWF {(report.saunaAmount || 0).toLocaleString()})
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2 text-gray-500">
-                          <Sparkles size={16} /> <span className="font-bold text-sm">POS Sales</span>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2 text-gray-500">
+                            <Sparkles size={16} /> <span className="font-bold text-sm">POS Sales</span>
+                          </div>
+                          <span className="font-black text-black">
+                            RWF {(report.posAmount || 0).toLocaleString()}
+                          </span>
                         </div>
-                        <span className="font-black text-black">
-                          RWF {(report.posAmount || 0).toLocaleString()}
-                        </span>
-                      </div>
-                      <div className="pt-4 border-t-2 border-gray-50 flex items-center justify-between">
-                        <div className="flex items-center gap-2 text-gray-500">
-                          <DollarSign size={16} className="text-gold" /> <span className="font-bold text-sm">{d.revenue}</span>
+                        <div className="pt-4 border-t-2 border-gray-50 flex items-center justify-between">
+                          <div className="flex items-center gap-2 text-gray-500">
+                            <DollarSign size={16} className="text-gold" /> <span className="font-bold text-sm">{d.revenue}</span>
+                          </div>
+                          <span className="font-black text-green-600">RWF {report.totalAmount.toLocaleString()}</span>
                         </div>
-                        <span className="font-black text-green-600">RWF {report.totalAmount.toLocaleString()}</span>
+                        <div className="pt-2 flex items-center justify-end gap-1 text-[11px] font-bold text-gray-400 group-hover:text-black transition-colors">
+                          <span>Click to inspect breakdown</span>
+                          <ArrowRight size={13} className="group-hover:translate-x-0.5 transition-transform" />
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
           </div>
@@ -1491,7 +1197,7 @@ export default function ReceptionistDashboardPage() {
                 label: d.totalGuests || "Total Guests",
                 value: String(guestsTotal),
                 tone: "neutral",
-                note: `${pBookings.length} room · ${pEvents.length} event · ${pSauna.length} sauna`,
+                note: `${pCheckedOutRooms.length} room(s) checked out`,
               },
               {
                 label: "Rooms & Events",
@@ -1688,118 +1394,8 @@ export default function ReceptionistDashboardPage() {
         );
       })()}
 
-      {/* Room Details Modal */}
+      {/* Modals */}
       <AnimatePresence>
-        {selectedRoomId && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-            <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} className="bg-white rounded-3xl p-6 md:p-8 w-full max-w-lg shadow-2xl relative">
-              <button onClick={() => setSelectedRoomId(null)} className="absolute top-4 right-4 p-2 text-gray-400 hover:text-black transition-colors rounded-full hover:bg-gray-100">
-                <X size={20} />
-              </button>
-              
-              {(() => {
-                const room = roomsData.find(r => r.id === selectedRoomId);
-                if (!room) return null;
-                const guestsInRoom = inHouseGuests.filter(g => g.roomAssigned === room.id);
-                
-                return (
-                  <div>
-                    <div className="flex items-center gap-3 mb-6">
-                      <BedDouble size={24} className="text-gold" />
-                      <h2 className="text-2xl font-black text-black">{d.roomDetails?.replace("{id}", room.id)}</h2>
-                    </div>
-                    
-                    <div className="grid grid-cols-2 gap-4 mb-6">
-                      <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
-                        <p className="text-xs text-gray-400 font-bold uppercase mb-1">{d.status}</p>
-                        <p className={`font-black flex items-center gap-2 ${room.status === "Available" ? "text-green-600" : room.status === "Occupied" ? "text-blue-600" : room.status === "Booked" ? "text-purple-600" : "text-red-600"}`}>
-                          {statusIcon[room.status]} {room.status}
-                        </p>
-                      </div>
-                      <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
-                        <p className="text-xs text-gray-400 font-bold uppercase mb-1">{d.type}</p>
-                        <p className="font-bold text-black">{room.type}</p>
-                      </div>
-                      <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
-                        <p className="text-xs text-gray-400 font-bold uppercase mb-1">Price / Night</p>
-                        {room.price && room.price > 0 ? (
-                          <p className="font-black text-black">
-                            RWF {room.price.toLocaleString()} <span className="text-[10px] font-bold text-green-700 bg-green-100 px-1.5 py-0.5 rounded ml-1">Fixed</span>
-                          </p>
-                        ) : (
-                          <p className="font-black text-amber-700 text-sm">Price Not Fixed</p>
-                        )}
-                      </div>
-                      <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
-                        <p className="text-xs text-gray-400 font-bold uppercase mb-1">{d.housekeeper}</p>
-                        <p className="font-bold text-black">{room.housekeeper}</p>
-                      </div>
-                    </div>
-
-                    {/* Inline Room Rate Update */}
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        setRoomPriceSaving(true);
-                        try {
-                          await editRoom(room.id, { price: Math.max(0, parseFloat(roomPriceEdit) || 0) });
-                        } finally {
-                          setRoomPriceSaving(false);
-                        }
-                      }}
-                      className="mb-6 p-4 rounded-2xl bg-amber-50/50 border border-amber-200 flex flex-col sm:flex-row sm:items-end gap-3"
-                    >
-                      <div className="flex-1">
-                        <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-                          Update Room {room.id} Rate (RWF)
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={roomPriceEdit}
-                          onChange={(e) => setRoomPriceEdit(e.target.value)}
-                          className={inputClass}
-                          placeholder="e.g. 50000 (0 = Not Fixed)"
-                        />
-                      </div>
-                      <button
-                        type="submit"
-                        disabled={roomPriceSaving}
-                        className="px-4 py-3 bg-black hover:bg-gold hover:text-black text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer shrink-0"
-                      >
-                        {roomPriceSaving ? "Saving..." : "Save Rate"}
-                      </button>
-                    </form>
-                    
-                    {room.status === "Occupied" && (
-                      <div>
-                        <h3 className="text-lg font-black text-black mb-3 border-b-2 border-gray-100 pb-2">{d.guestInfo}</h3>
-                        {guestsInRoom.length > 0 ? (
-                          <div className="space-y-3">
-                            {guestsInRoom.map((guest, idx) => (
-                              <div key={`${guest.id || "guest"}-${idx}`} className="bg-blue-50/50 p-4 rounded-xl border border-blue-100">
-                                <p className="font-black text-blue-900 text-lg mb-1">{guest.fullName}</p>
-                                <div className="grid grid-cols-2 gap-2 text-sm text-blue-800">
-                                  <p><span className="font-bold">ID:</span> {guest.idNumber}</p>
-                                  <p><span className="font-bold">{d.phone}:</span> {guest.phone}</p>
-                                  <p><span className="font-bold">Check-in:</span> {guest.checkIn}</p>
-                                  <p><span className="font-bold">Check-out:</span> {guest.checkOut}</p>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <p className="text-gray-500 italic">{d.noGuestDetails}</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-            </motion.div>
-          </div>
-        )}
-
         {/* Sauna Controller: Fix Price & Confirm Modal */}
         {fixingSauna && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
@@ -2175,73 +1771,6 @@ export default function ReceptionistDashboardPage() {
           </div>
         )}
 
-        {/* Category Rate Edit Modal */}
-        {rateModalOpen && selectedCatForRate && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-3xl p-6 md:p-8 max-w-md w-full shadow-2xl border-2 border-gray-100"
-            >
-              <div className="flex items-center justify-between pb-4 mb-4 border-b border-gray-100">
-                <div className="flex items-center gap-2">
-                  <div className="p-2 bg-gold/20 rounded-xl text-black">
-                    <DollarSign size={20} />
-                  </div>
-                  <div>
-                    <h3 className="font-heading font-black text-xl text-black">Set Category Rate</h3>
-                    <p className="text-xs text-gray-500 font-bold">{selectedCatForRate.name}</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setRateModalOpen(false)}
-                  className="p-2 text-gray-400 hover:text-black rounded-xl hover:bg-gray-100"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-
-              <form onSubmit={handleSaveRate} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-2">
-                    Price per Night (RWF)
-                  </label>
-                  <input
-                    required
-                    type="number"
-                    min="0"
-                    step="1000"
-                    value={rateInput}
-                    onChange={(e) => setRateInput(e.target.value)}
-                    className={inputClass}
-                    placeholder="e.g. 80000"
-                  />
-                  <p className="text-[11px] text-gray-500 mt-1.5 font-medium">
-                    This price will instantly be applied across the hotel room booking system, Homepage, and Checkout page. Set 0 to mark price as Not Fixed.
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-3 pt-3 border-t border-gray-100">
-                  <button
-                    type="button"
-                    onClick={() => setRateModalOpen(false)}
-                    className="w-1/3 py-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-black font-bold text-sm"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={rateSaving}
-                    className="w-2/3 py-3 rounded-xl bg-gold hover:bg-gold-light text-black font-black text-sm uppercase tracking-wider shadow-md disabled:opacity-50"
-                  >
-                    {rateSaving ? "Saving Rate..." : "Save & Synchronize"}
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
         {/* Fix Pending Room Booking Price Modal */}
         {fixingRoomBooking && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
@@ -2270,7 +1799,27 @@ export default function ReceptionistDashboardPage() {
                   e.preventDefault();
                   const price = Math.max(0, parseFloat(roomFixForm.price) || 0);
                   const amount = Math.max(0, parseFloat(roomFixForm.amount) || 0);
-                  updateBooking(fixingRoomBooking.id, { price, amount, status: "Confirmed" });
+                  const adv =
+                    roomFixForm.paymentStatus === "Full Paid"
+                      ? amount
+                      : roomFixForm.paymentStatus === "Not Yet Paid"
+                      ? 0
+                      : Math.max(0, parseFloat(roomFixForm.advancePaid) || 0);
+                  const finalPayStatus: "Full Paid" | "Partially Paid" | "Not Yet Paid" =
+                    adv <= 0
+                      ? "Not Yet Paid"
+                      : amount > 0 && adv >= amount
+                      ? "Full Paid"
+                      : roomFixForm.paymentStatus;
+                  updateBooking(fixingRoomBooking.id, {
+                    price,
+                    amount,
+                    status: "Confirmed",
+                    paymentStatus: finalPayStatus,
+                    advancePaid: adv,
+                    paymentMethod: roomFixForm.paymentMethod,
+                    advanceDate: fixingRoomBooking.advanceDate || getTodayIso(),
+                  });
                   if (roomFixForm.roomAssigned) {
                     updateRoomStatus(roomFixForm.roomAssigned, "Booked");
                   }
@@ -2292,10 +1841,15 @@ export default function ReceptionistDashboardPage() {
                       const days = fixingRoomBooking.days || 1;
                       const rooms = fixingRoomBooking.numberOfRooms || 1;
                       const disc = fixingRoomBooking.discount || 0;
+                      const nextAmt = Math.max(0, days * p * rooms - disc);
                       setRoomFixForm({
                         ...roomFixForm,
                         price: e.target.value,
-                        amount: String(Math.max(0, days * p * rooms - disc)),
+                        amount: String(nextAmt),
+                        advancePaid:
+                          roomFixForm.paymentStatus === "Full Paid"
+                            ? String(nextAmt)
+                            : roomFixForm.advancePaid,
                       });
                     }}
                     className={inputClass}
@@ -2310,10 +1864,79 @@ export default function ReceptionistDashboardPage() {
                     type="number"
                     min="0"
                     value={roomFixForm.amount}
-                    onChange={(e) => setRoomFixForm({ ...roomFixForm, amount: e.target.value })}
+                    onChange={(e) =>
+                      setRoomFixForm({
+                        ...roomFixForm,
+                        amount: e.target.value,
+                        advancePaid:
+                          roomFixForm.paymentStatus === "Full Paid"
+                            ? e.target.value
+                            : roomFixForm.advancePaid,
+                      })
+                    }
                     className={`${inputClass} font-black text-green-700 bg-green-50`}
                   />
                 </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+                      Payment Status
+                    </label>
+                    <select
+                      value={roomFixForm.paymentStatus}
+                      onChange={(e) => {
+                        const next = e.target.value as "Full Paid" | "Partially Paid" | "Not Yet Paid";
+                        const amtNum = Math.max(0, parseFloat(roomFixForm.amount) || 0);
+                        setRoomFixForm({
+                          ...roomFixForm,
+                          paymentStatus: next,
+                          advancePaid:
+                            next === "Full Paid"
+                              ? String(amtNum)
+                              : next === "Not Yet Paid"
+                              ? "0"
+                              : roomFixForm.advancePaid,
+                        });
+                      }}
+                      className={inputClass}
+                    >
+                      <option value="Not Yet Paid">Not Yet Paid</option>
+                      <option value="Partially Paid">Partially Paid</option>
+                      <option value="Full Paid">Full Paid</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+                      Payment Method
+                    </label>
+                    <select
+                      value={roomFixForm.paymentMethod}
+                      onChange={(e) => setRoomFixForm({ ...roomFixForm, paymentMethod: e.target.value })}
+                      className={inputClass}
+                    >
+                      <option value="Cash">Cash</option>
+                      <option value="Mobile Money">Mobile Money</option>
+                      <option value="Bank Transfer">Bank Transfer</option>
+                      <option value="Card">Card</option>
+                    </select>
+                  </div>
+                </div>
+                {roomFixForm.paymentStatus === "Partially Paid" && (
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+                      Advance Paid (RWF)
+                    </label>
+                    <input
+                      required
+                      type="number"
+                      min="1"
+                      value={roomFixForm.advancePaid}
+                      onChange={(e) => setRoomFixForm({ ...roomFixForm, advancePaid: e.target.value })}
+                      className={inputClass}
+                      placeholder="Enter advance amount received"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
                     Assign Room (Sets room status to Booked)
@@ -2347,133 +1970,6 @@ export default function ReceptionistDashboardPage() {
                   >
                     Confirm &amp; Assign
                   </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
-
-        {/* New Walk-In Event Modal */}
-        {newEventModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-3xl p-6 md:p-8 max-w-lg w-full shadow-2xl border-2 border-gray-100 max-h-[90vh] overflow-y-auto"
-            >
-              <div className="flex items-center justify-between pb-4 mb-4 border-b border-gray-100">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-2 bg-black text-gold rounded-xl">
-                    <Calendar size={20} />
-                  </div>
-                  <div>
-                    <h3 className="font-heading font-black text-xl text-black">New Walk-In Event</h3>
-                    <p className="text-xs text-gray-500 font-bold">Conference Hall or Garden Marquee</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setNewEventModal(false)}
-                  className="p-2 text-gray-400 hover:text-black rounded-xl hover:bg-gray-100"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  await addConferenceBooking({
-                    contactName: newEventForm.contactName.trim(),
-                    phone: newEventForm.phone.trim(),
-                    eventType: newEventForm.eventType,
-                    guests: Math.max(1, Number(newEventForm.guests) || 1),
-                    date: newEventForm.date,
-                    amount: Math.max(0, Number(newEventForm.amount) || 0),
-                    paymentMethod: newEventForm.paymentMethod,
-                    paymentStatus: newEventForm.paymentStatus,
-                    requirements: newEventForm.requirements,
-                    status: newEventForm.status,
-                  });
-                  setNewEventModal(false);
-                  setNewEventForm({
-                    contactName: "",
-                    phone: "",
-                    eventType: "Corporate Conference / Meeting",
-                    guests: 50,
-                    date: new Date().toISOString().split("T")[0],
-                    amount: 0,
-                    paymentMethod: "Cash",
-                    paymentStatus: "Not Yet Paid",
-                    requirements: "",
-                    status: "Confirmed",
-                  });
-                }}
-                className="space-y-4"
-              >
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Contact Name *</label>
-                    <input required type="text" value={newEventForm.contactName} onChange={(e) => setNewEventForm({ ...newEventForm, contactName: e.target.value })} className={inputClass} placeholder="Client / Organization" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Phone *</label>
-                    <input required type="tel" value={newEventForm.phone} onChange={(e) => setNewEventForm({ ...newEventForm, phone: e.target.value })} className={inputClass} placeholder="+250..." />
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Event Type *</label>
-                    <input required type="text" value={newEventForm.eventType} onChange={(e) => setNewEventForm({ ...newEventForm, eventType: e.target.value })} className={inputClass} />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Date *</label>
-                    <input required type="date" value={newEventForm.date} onChange={(e) => setNewEventForm({ ...newEventForm, date: e.target.value })} className={inputClass} />
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Guests</label>
-                    <input required type="number" min="1" value={newEventForm.guests} onChange={(e) => setNewEventForm({ ...newEventForm, guests: parseInt(e.target.value, 10) || 1 })} className={inputClass} />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Total Amount (RWF)</label>
-                    <input type="number" min="0" value={newEventForm.amount} onChange={(e) => setNewEventForm({ ...newEventForm, amount: parseFloat(e.target.value) || 0 })} className={`${inputClass} font-black text-green-700 bg-green-50`} />
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Method</label>
-                    <select value={newEventForm.paymentMethod} onChange={(e) => setNewEventForm({ ...newEventForm, paymentMethod: e.target.value })} className={inputClass}>
-                      <option value="Cash">Cash</option>
-                      <option value="Mobile Money">Mobile Money</option>
-                      <option value="Bank Transfer">Bank Transfer</option>
-                      <option value="Card">Card</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Payment</label>
-                    <select value={newEventForm.paymentStatus} onChange={(e) => setNewEventForm({ ...newEventForm, paymentStatus: e.target.value as any })} className={inputClass}>
-                      <option value="Not Yet Paid">Not Yet Paid</option>
-                      <option value="Partially Paid">Partially Paid</option>
-                      <option value="Full Paid">Full Paid</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Status</label>
-                    <select value={newEventForm.status} onChange={(e) => setNewEventForm({ ...newEventForm, status: e.target.value as any })} className={inputClass}>
-                      <option value="Confirmed">Confirmed</option>
-                      <option value="Pending">Pending</option>
-                    </select>
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Requirements</label>
-                  <input type="text" value={newEventForm.requirements} onChange={(e) => setNewEventForm({ ...newEventForm, requirements: e.target.value })} className={inputClass} placeholder="Projector, buffet, marquee setup..." />
-                </div>
-                <div className="flex gap-3 pt-2">
-                  <button type="button" onClick={() => setNewEventModal(false)} className="w-1/3 py-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-black font-bold text-sm">Cancel</button>
-                  <button type="submit" className="w-2/3 py-3 rounded-xl bg-black hover:bg-gray-900 text-white font-black text-sm uppercase tracking-wider shadow-md">Save Event</button>
                 </div>
               </form>
             </motion.div>
@@ -2542,8 +2038,9 @@ export default function ReceptionistDashboardPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">Status</label>
-                  <select value={eventFixForm.status} onChange={(e) => setEventFixForm({ ...eventFixForm, status: e.target.value as any })} className={inputClass}>
+                  <select value={eventFixForm.status} onChange={(e) => setEventFixForm({ ...eventFixForm, status: e.target.value as "Pending" | "Confirmed" | "Completed" | "Declined" })} className={inputClass}>
                     <option value="Confirmed">Confirmed</option>
+                    <option value="Completed">Completed</option>
                     <option value="Pending">Pending</option>
                     <option value="Declined">Declined</option>
                   </select>
@@ -2556,6 +2053,306 @@ export default function ReceptionistDashboardPage() {
             </motion.div>
           </div>
         )}
+
+        {/* Monthly Performance Breakdown Modal */}
+        {selectedMonthReport && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-3xl p-6 md:p-8 max-w-4xl w-full shadow-2xl border-2 border-gray-100 max-h-[90vh] flex flex-col"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-4 border-b border-gray-100">
+                <div>
+                  <h3 className="font-heading font-black text-2xl text-black">
+                    {selectedMonthReport.month} — Performance Details
+                  </h3>
+                  <p className="text-xs text-gray-500 font-medium mt-0.5">
+                    Checked-out room guests, bookings, events, sauna &amp; POS breakdown
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReportPeriod("month");
+                      setReportDate(`${selectedMonthReport.monthKey}-01`);
+                      setSelectedMonthReport(null);
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-gold hover:bg-gold-light text-black font-black text-xs uppercase tracking-wider transition-colors cursor-pointer"
+                  >
+                    Open in Period Report
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMonthReport(null)}
+                    className="p-2 text-gray-400 hover:text-black rounded-xl hover:bg-gray-100 cursor-pointer"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+                <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800">Checked-Out Guests</p>
+                  <p className="text-2xl font-black text-black mt-0.5">{selectedMonthReport.checkedOutGuests}</p>
+                  <p className="text-[11px] text-amber-700 font-semibold">{selectedMonthReport.checkedOutRooms.length} room(s) checked out</p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-200">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Room Bookings</p>
+                  <p className="text-2xl font-black text-black mt-0.5">{selectedMonthReport.bookings}</p>
+                  <p className="text-[11px] text-gray-600 font-semibold">RWF {selectedMonthReport.roomAmount.toLocaleString()}</p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-200">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Events &amp; Sauna</p>
+                  <p className="text-2xl font-black text-black mt-0.5">
+                    {selectedMonthReport.events} / {selectedMonthReport.saunaCount}
+                  </p>
+                  <p className="text-[11px] text-gray-600 font-semibold">
+                    RWF {(selectedMonthReport.eventsAmount + selectedMonthReport.saunaAmount).toLocaleString()}
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Total Revenue</p>
+                  <p className="text-xl font-black text-emerald-700 mt-0.5">
+                    RWF {selectedMonthReport.totalAmount.toLocaleString()}
+                  </p>
+                  <p className="text-[11px] text-emerald-700/80 font-semibold">
+                    POS: RWF {selectedMonthReport.posAmount.toLocaleString()}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 mb-4">
+                {[
+                  { id: "checkedOut", label: `Checked-Out Guests (${selectedMonthReport.checkedOutRooms.length})` },
+                  { id: "rooms", label: `All Room Bookings (${selectedMonthReport.roomBookingsList.length})` },
+                  { id: "events", label: `Events Hosted (${selectedMonthReport.eventsList.length})` },
+                  { id: "saunaPos", label: `Sauna & POS (${selectedMonthReport.saunaList.length + selectedMonthReport.posList.length})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setMonthModalTab(tab.id as "checkedOut" | "rooms" | "events" | "saunaPos")}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                      monthModalTab === tab.id
+                        ? "bg-black text-gold"
+                        : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="overflow-y-auto flex-1 border border-gray-200 rounded-2xl">
+                {(monthModalTab === "checkedOut" || monthModalTab === "rooms") && (() => {
+                  const list =
+                    monthModalTab === "checkedOut"
+                      ? selectedMonthReport.checkedOutRooms
+                      : selectedMonthReport.roomBookingsList;
+                  return (
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-gray-50 text-gray-500 border-b border-gray-200 sticky top-0">
+                        <tr>
+                          <th className="px-4 py-2.5 font-bold uppercase">Ref ID</th>
+                          <th className="px-4 py-2.5 font-bold uppercase">Guest</th>
+                          <th className="px-4 py-2.5 font-bold uppercase">Room &amp; Qty</th>
+                          <th className="px-4 py-2.5 font-bold uppercase">Dates</th>
+                          <th className="px-4 py-2.5 font-bold uppercase">Status</th>
+                          <th className="px-4 py-2.5 font-bold uppercase">Payment</th>
+                          <th className="px-4 py-2.5 font-bold uppercase text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {list.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="px-4 py-8 text-center text-gray-400 font-medium">
+                              No {monthModalTab === "checkedOut" ? "checked-out rooms" : "room bookings"} in {selectedMonthReport.month}.
+                            </td>
+                          </tr>
+                        ) : (
+                          list.map((b, idx) => (
+                            <tr key={`${b.id}-${idx}`} className="hover:bg-gray-50">
+                              <td className="px-4 py-2.5 font-mono font-bold text-black">{b.id}</td>
+                              <td className="px-4 py-2.5">
+                                <p className="font-bold text-black">{b.guestName}</p>
+                                {b.phone && <p className="text-[10px] text-gray-400">{b.phone}</p>}
+                              </td>
+                              <td className="px-4 py-2.5 font-medium text-gray-700">{b.numberOfRooms || 1} × {b.roomType}</td>
+                              <td className="px-4 py-2.5 text-gray-600 whitespace-nowrap">{b.checkIn} → {b.checkOut}</td>
+                              <td className="px-4 py-2.5">
+                                <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-bold text-[10px]">
+                                  {monthModalTab === "checkedOut" ? "Checked Out" : b.status}
+                                </span>
+                              </td>
+                              <td className="px-4 py-2.5 text-gray-600">{b.paymentStatus || "Full Paid"}</td>
+                              <td className="px-4 py-2.5 text-right font-black text-emerald-700 whitespace-nowrap">
+                                RWF {(b.amount || 0).toLocaleString()}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  );
+                })()}
+
+                {monthModalTab === "events" && (
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-gray-50 text-gray-500 border-b border-gray-200 sticky top-0">
+                      <tr>
+                        <th className="px-4 py-2.5 font-bold uppercase">Ref ID</th>
+                        <th className="px-4 py-2.5 font-bold uppercase">Contact</th>
+                        <th className="px-4 py-2.5 font-bold uppercase">Event</th>
+                        <th className="px-4 py-2.5 font-bold uppercase">Date</th>
+                        <th className="px-4 py-2.5 font-bold uppercase text-right">Guests</th>
+                        <th className="px-4 py-2.5 font-bold uppercase">Status</th>
+                        <th className="px-4 py-2.5 font-bold uppercase text-right">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {selectedMonthReport.eventsList.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="px-4 py-8 text-center text-gray-400 font-medium">
+                            No confirmed events in {selectedMonthReport.month}.
+                          </td>
+                        </tr>
+                      ) : (
+                        selectedMonthReport.eventsList.map((ev, idx) => (
+                          <tr key={`${ev.id}-${idx}`} className="hover:bg-gray-50">
+                            <td className="px-4 py-2.5 font-mono font-bold text-black">{ev.id}</td>
+                            <td className="px-4 py-2.5 font-bold text-black">{ev.contactName}</td>
+                            <td className="px-4 py-2.5 text-gray-700">{ev.eventType}</td>
+                            <td className="px-4 py-2.5 text-gray-600">{ev.date}</td>
+                            <td className="px-4 py-2.5 text-right font-bold">{ev.guests}</td>
+                            <td className="px-4 py-2.5">{ev.status}</td>
+                            <td className="px-4 py-2.5 text-right font-black text-emerald-700">
+                              RWF {(Number(ev.amount) || 0).toLocaleString()}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                )}
+
+                {monthModalTab === "saunaPos" && (
+                  <div className="divide-y divide-gray-100">
+                    {selectedMonthReport.saunaList.length === 0 && selectedMonthReport.posList.length === 0 ? (
+                      <p className="px-4 py-8 text-center text-gray-400 text-xs font-medium">
+                        No sauna or POS sales recorded in {selectedMonthReport.month}.
+                      </p>
+                    ) : (
+                      <>
+                        {selectedMonthReport.saunaList.map((s, idx) => (
+                          <div key={`sauna-${s.id}-${idx}`} className="px-4 py-3 flex items-center justify-between text-xs hover:bg-gray-50">
+                            <div>
+                              <span className="font-bold text-black">{s.guestName}</span>{" "}
+                              <span className="text-gray-500">· {s.sessionType} ({s.guests}p)</span>
+                              <p className="text-[10px] text-gray-400">{s.date} · {s.timeSlot} · {s.id}</p>
+                            </div>
+                            <span className="font-black text-amber-700">RWF {getSaunaEarnedAmount(s).toLocaleString()}</span>
+                          </div>
+                        ))}
+                        {selectedMonthReport.posList.map((p, idx) => (
+                          <div key={`pos-${p.date}-${idx}`} className="px-4 py-3 flex items-center justify-between text-xs hover:bg-gray-50">
+                            <div>
+                              <span className="font-bold text-black">POS Daily Sales</span>
+                              <p className="text-[10px] text-gray-400">{p.date} · {p.totalItemsSold || 0} items</p>
+                            </div>
+                            <span className="font-black text-emerald-700">RWF {(p.totalSales || 0).toLocaleString()}</span>
+                          </div>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </div>
+        )}
+
+        {/* Period Checked-Out Guests Modal */}
+        {showPeriodCheckedOutModal && (() => {
+          const periodBookings = bookings.filter(
+            (b) =>
+              b.status !== "Cancelled" &&
+              b.status !== "Pending" &&
+              (isDateInPeriod(b.checkIn, reportPeriod, reportDate) ||
+                isDateInPeriod(b.advanceDate, reportPeriod, reportDate))
+          );
+          const periodCheckedOut = periodBookings.filter(isCheckedOutRoomBooking);
+          return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                className="bg-white rounded-3xl p-6 md:p-8 max-w-3xl w-full shadow-2xl border-2 border-gray-100 max-h-[85vh] flex flex-col"
+              >
+                <div className="flex items-center justify-between pb-4 mb-4 border-b border-gray-100">
+                  <div>
+                    <h3 className="font-heading font-black text-xl text-black">
+                      Checked-Out Guests (Rooms Checked Out)
+                    </h3>
+                    <p className="text-xs text-gray-500 font-medium mt-0.5">
+                      {periodCheckedOut.length} checked-out room booking(s)
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPeriodCheckedOutModal(false)}
+                    className="p-2 text-gray-400 hover:text-black rounded-xl hover:bg-gray-100 cursor-pointer"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+                <div className="overflow-y-auto flex-1 border border-gray-200 rounded-2xl">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-gray-50 text-gray-500 border-b border-gray-200 sticky top-0">
+                      <tr>
+                        <th className="px-4 py-2.5 font-bold uppercase">Ref ID</th>
+                        <th className="px-4 py-2.5 font-bold uppercase">Guest</th>
+                        <th className="px-4 py-2.5 font-bold uppercase">Room &amp; Qty</th>
+                        <th className="px-4 py-2.5 font-bold uppercase">Dates</th>
+                        <th className="px-4 py-2.5 font-bold uppercase">Payment</th>
+                        <th className="px-4 py-2.5 font-bold uppercase text-right">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {periodCheckedOut.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="px-4 py-8 text-center text-gray-400 font-medium">
+                            No checked-out rooms found in this period.
+                          </td>
+                        </tr>
+                      ) : (
+                        periodCheckedOut.map((b, idx) => (
+                          <tr key={`${b.id}-${idx}`} className="hover:bg-gray-50">
+                            <td className="px-4 py-2.5 font-mono font-bold text-black">{b.id}</td>
+                            <td className="px-4 py-2.5">
+                              <p className="font-bold text-black">{b.guestName}</p>
+                              {b.phone && <p className="text-[10px] text-gray-400">{b.phone}</p>}
+                            </td>
+                            <td className="px-4 py-2.5 font-medium text-gray-700">{b.numberOfRooms || 1} × {b.roomType}</td>
+                            <td className="px-4 py-2.5 text-gray-600 whitespace-nowrap">{b.checkIn} → {b.checkOut}</td>
+                            <td className="px-4 py-2.5 text-gray-600">{b.paymentStatus || "Full Paid"}</td>
+                            <td className="px-4 py-2.5 text-right font-black text-emerald-700 whitespace-nowrap">
+                              RWF {(b.amount || 0).toLocaleString()}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </motion.div>
+            </div>
+          );
+        })()}
       </AnimatePresence>
     </>
   );
