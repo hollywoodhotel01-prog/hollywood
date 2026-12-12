@@ -26,6 +26,8 @@ const SAUNA_HEADERS = [
   'Amount',
   'PaymentMethod',
   'PaymentStatus',
+  'PaidAmount',
+  'PaymentDate',
   'Notes',
   'RoomNumber',
   'CreatedAt',
@@ -120,6 +122,8 @@ export async function GET(req: Request) {
           amount: parseFloat(row.get('Amount') || '0') || 0,
           paymentMethod: row.get('PaymentMethod') || 'Cash',
           paymentStatus: (row.get('PaymentStatus') || 'Not Yet Paid') as 'Full Paid' | 'Partially Paid' | 'Not Yet Paid',
+          paidAmount: row.get('PaidAmount') !== undefined && row.get('PaidAmount') !== '' ? (parseFloat(row.get('PaidAmount')) || 0) : undefined,
+          paymentDate: row.get('PaymentDate') || '',
           notes: row.get('Notes') || '',
           roomNumber: row.get('RoomNumber') || '',
           createdAt: row.get('CreatedAt') || '',
@@ -152,6 +156,14 @@ export async function POST(req: Request) {
     const status = staff ? (body.status || 'Pending') : 'Pending';
     const paymentMethod = body.paymentMethod || 'Cash';
     const paymentStatus = staff ? (body.paymentStatus || 'Not Yet Paid') : 'Not Yet Paid';
+    const paidAmount = staff
+      ? (body.paidAmount !== undefined
+          ? Math.max(0, parseFloat(String(body.paidAmount)) || 0)
+          : paymentStatus === 'Full Paid'
+          ? amount
+          : 0)
+      : 0;
+    const paymentDate = body.paymentDate || (paidAmount > 0 ? (body.date || new Date().toISOString().split('T')[0]) : '');
     const createdAt = body.createdAt || new Date().toISOString();
 
     const newBooking = {
@@ -167,6 +179,8 @@ export async function POST(req: Request) {
       amount,
       paymentMethod,
       paymentStatus,
+      paidAmount,
+      paymentDate,
       notes: body.notes || '',
       roomNumber: body.roomNumber || '',
       createdAt,
@@ -190,6 +204,8 @@ export async function POST(req: Request) {
         Amount: newBooking.amount,
         PaymentMethod: newBooking.paymentMethod,
         PaymentStatus: newBooking.paymentStatus,
+        PaidAmount: newBooking.paidAmount,
+        PaymentDate: newBooking.paymentDate,
         Notes: newBooking.notes,
         RoomNumber: newBooking.roomNumber,
         CreatedAt: newBooking.createdAt,
@@ -233,6 +249,8 @@ export async function PUT(req: Request) {
     if (body.amount !== undefined) row.set('Amount', body.amount);
     if (body.paymentMethod !== undefined) row.set('PaymentMethod', body.paymentMethod);
     if (body.paymentStatus !== undefined) row.set('PaymentStatus', body.paymentStatus);
+    if (body.paidAmount !== undefined) row.set('PaidAmount', Math.max(0, parseFloat(String(body.paidAmount)) || 0));
+    if (body.paymentDate !== undefined) row.set('PaymentDate', body.paymentDate);
     if (body.notes !== undefined) row.set('Notes', body.notes);
     if (body.roomNumber !== undefined) row.set('RoomNumber', body.roomNumber);
     await withSheetRetry(() => row.save());

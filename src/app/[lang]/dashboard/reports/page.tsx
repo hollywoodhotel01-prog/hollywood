@@ -1,18 +1,17 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { Printer, TrendingUp, CalendarDays, Download } from "lucide-react";
 import { useHotel } from "@/context/HotelContext";
 import { useFinance } from "@/context/FinanceContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { authFetch } from "@/lib/authFetch";
-import { getBookingCollectedAmount, getEventCollectedAmount, getSaunaCollectedAmount } from "@/lib/financeCalculations";
+import { computeFinancialSnapshot } from "@/lib/accountingEngine";
 import {
   ReportPeriod,
   getDateRangeForPeriod,
   getTodayIso,
-  isDateInPeriod,
 } from "@/lib/dateFilters";
 import ReportDateFilterBar from "@/components/ReportDateFilterBar";
 import PrintableReportShell, {
@@ -20,8 +19,8 @@ import PrintableReportShell, {
 } from "@/components/reports/PrintableReportShell";
 
 export default function ReportsDashboardPage() {
-  const { bookings, conferenceBookings, dailySalesHistory, expenses, otherRevenues, saunaBookings, customerAdvances, currentUser } = useHotel();
-  const { receipts } = useFinance();
+  const { bookings, conferenceBookings, dailySalesHistory, expenses, otherRevenues, saunaBookings, customerAdvances, roomsData, dayClosures, currentUser } = useHotel();
+  const { invoices, receipts } = useFinance();
   const { lang, dict } = useLanguage();
   
   const d = {
@@ -37,13 +36,13 @@ export default function ReportsDashboardPage() {
   const handleDownload = async () => {
     setIsDownloading(true);
     try {
-      const res = await authFetch('/api/reports/download');
+      const res = await authFetch(`/api/reports/download?start=${encodeURIComponent(activeRange.start)}&end=${encodeURIComponent(activeRange.end)}`);
       if (!res.ok) throw new Error("Failed to download");
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = "Hotel_Financial_Report.csv";
+      a.download = `Hollywood_Hotel_Financial_Report_${activeRange.start}_to_${activeRange.end}.csv`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
@@ -56,36 +55,57 @@ export default function ReportsDashboardPage() {
     }
   };
 
-  const isDateMatch = (dateStr: string) => isDateInPeriod(dateStr, period, selectedDate);
-
-  // Bookings already paid via an official invoice receipt (prevent double-counting)
-  const invoicedBookingIds = new Set(
-    receipts.map((r) => r.order_id).filter((id): id is string => Boolean(id))
+  // Single source of truth: unified accounting engine (matches Finance & Accounting Hub 100%)
+  const snapshot = useMemo(
+    () =>
+      computeFinancialSnapshot(
+        {
+          bookings,
+          conferenceBookings,
+          saunaBookings,
+          dailySalesHistory,
+          expenses,
+          otherRevenues,
+          customerAdvances,
+          invoices,
+          receipts,
+          roomsData,
+          dayClosures,
+        },
+        period,
+        selectedDate,
+        lang
+      ),
+    [
+      bookings,
+      conferenceBookings,
+      saunaBookings,
+      dailySalesHistory,
+      expenses,
+      otherRevenues,
+      customerAdvances,
+      invoices,
+      receipts,
+      roomsData,
+      dayClosures,
+      period,
+      selectedDate,
+      lang,
+    ]
   );
 
-  // 1. Calculate Revenues (Actual Collected Cash)
-  const roomRev = bookings
-    .filter(
-      (b) =>
-        b.status !== "Cancelled" &&
-        !invoicedBookingIds.has(b.id) &&
-        isDateMatch(b.advanceDate || b.checkIn)
-    )
-    .reduce((s, b) => s + getBookingCollectedAmount(b), 0);
+  const roomRev = snapshot.cash.roomCash;
+  const advancesRev = snapshot.cash.directAdvancesCash;
+  const conferenceRev = snapshot.cash.conferenceCash;
+  const saunaRev = snapshot.cash.saunaCash;
+  const diningRev = snapshot.cash.diningPosCash;
+  const invoiceRev = snapshot.cash.invoiceReceiptsCash;
+  const otherRev = snapshot.cash.otherRevenueCash;
 
-  const advancesRev = (customerAdvances || []).filter(a => isDateMatch(a.depositDate)).reduce((s, a) => s + (a.totalAmount || 0), 0);
-  const conferenceRev = (conferenceBookings || []).filter(c => isDateMatch(c.date)).reduce((s, c) => s + getEventCollectedAmount(c), 0);
-  const saunaRev = saunaBookings.filter(s => isDateMatch(s.date)).reduce((s, b) => s + getSaunaCollectedAmount(b), 0);
-  const diningRev = dailySalesHistory?.filter(h => isDateMatch(h.date)).reduce((s, h) => s + h.totalSales, 0) || 0;
-  const invoiceRev = receipts.filter(r => isDateMatch(r.payment_date)).reduce((s, r) => s + r.amount_received, 0);
-  const otherRev = otherRevenues.filter(r => isDateMatch(r.date)).reduce((s, r) => s + r.amount, 0);
-
-  const grossRevenue = roomRev + advancesRev + conferenceRev + saunaRev + diningRev + invoiceRev + otherRev;
-
-  // 2. Calculate Expenses
-  const filteredExpenses = expenses.filter((e) => isDateMatch(e.date));
-  const totalExpenses = filteredExpenses.reduce((s, e) => s + e.amount, 0);
-  const netProfit = grossRevenue - totalExpenses;
+  const grossRevenue = snapshot.cash.netCashInflow;
+  const filteredExpenses = snapshot.ledger.expenseEntries;
+  const totalExpenses = snapshot.cash.totalExpenses;
+  const netProfit = snapshot.cash.netCashFlow;
 
   // Revenue Breakdown Array
   const revenueSources = [
@@ -98,128 +118,25 @@ export default function ReportsDashboardPage() {
     { label: d.otherCustom, value: otherRev, color: "bg-green-500", text: "text-green-600" },
   ].filter(r => r.value > 0).sort((a, b) => b.value - a.value);
 
-  // Expense Breakdown Aggregation
-  const expenseMap: Record<string, { value: number; count: number }> = {};
-  filteredExpenses.forEach((e) => {
-    const cat = e.category || d.uncategorized;
-    const prev = expenseMap[cat] || { value: 0, count: 0 };
-    expenseMap[cat] = { value: prev.value + e.amount, count: prev.count + 1 };
-  });
-  const expenseCategories = Object.entries(expenseMap)
-    .map(([label, data]) => ({ label, value: data.value, count: data.count }))
-    .sort((a, b) => b.value - a.value);
+  const expenseCategories = snapshot.accrual.expensesByCategory.map((e) => ({
+    label: e.category || d.uncategorized,
+    value: e.amount,
+    count: e.count,
+  }));
 
   const profitMarginPct =
     grossRevenue > 0 ? ((netProfit / grossRevenue) * 100).toFixed(1) : "0.0";
 
-  // Detailed line-item revenue ledger for the printed report
-  const detailedRevenueRows: Array<{
-    date: string;
-    stream: string;
-    description: string;
-    reference: string;
-    amount: number;
-  }> = [];
-
-  bookings
-    .filter(
-      (b) =>
-        b.status !== "Cancelled" &&
-        !invoicedBookingIds.has(b.id) &&
-        isDateMatch(b.advanceDate || b.checkIn)
-    )
-    .forEach((b) => {
-      const amt = getBookingCollectedAmount(b);
-      if (amt > 0) {
-        detailedRevenueRows.push({
-          date: (b.advanceDate || b.checkIn || "").slice(0, 10),
-          stream: d.roomBookings || "Room Bookings",
-          description: `${b.guestName} · ${b.roomType}${b.days ? ` (${b.days}n)` : ""} · ${b.paymentStatus || "Paid"}`,
-          reference: b.id,
-          amount: amt,
-        });
-      }
-    });
-
-  (customerAdvances || [])
-    .filter((a) => isDateMatch(a.depositDate) && (a.totalAmount || 0) > 0)
-    .forEach((a) => {
-      detailedRevenueRows.push({
-        date: (a.depositDate || "").slice(0, 10),
-        stream: "Customer Advance",
-        description: `${a.guestName} · ${a.paymentMethod || "Cash"}${a.notes ? ` (${a.notes})` : ""}`,
-        reference: a.bookingId || a.id,
-        amount: a.totalAmount || 0,
-      });
-    });
-
-  (conferenceBookings || [])
-    .filter((c) => c.status !== "Declined" && isDateMatch(c.date))
-    .forEach((c) => {
-      const collected = getEventCollectedAmount(c);
-      if (collected > 0) {
-        detailedRevenueRows.push({
-          date: (c.date || "").slice(0, 10),
-          stream: "Conference & Events",
-          description: `${c.eventType} · ${c.contactName} (${c.guests || 0} guests · ${c.paymentStatus || "Paid"})`,
-          reference: c.id,
-          amount: collected,
-        });
-      }
-    });
-
-  saunaBookings
-    .filter((s) => isDateMatch(s.date))
-    .forEach((s) => {
-      const collected = getSaunaCollectedAmount(s);
-      if (collected > 0) {
-        detailedRevenueRows.push({
-          date: (s.date || "").slice(0, 10),
-          stream: "Sauna & Wellness",
-          description: `${s.guestName} · ${s.sessionType} (${s.guests}p · ${s.paymentStatus || "Paid"})`,
-          reference: s.roomNumber || s.id,
-          amount: collected,
-        });
-      }
-    });
-
-  (dailySalesHistory || [])
-    .filter((h) => isDateMatch(h.date) && h.totalSales > 0)
-    .forEach((h) => {
-      detailedRevenueRows.push({
-        date: (h.date || "").slice(0, 10),
-        stream: d.diningPos || "Dining & POS",
-        description: `SimbaPOS Sales (${h.totalItemsSold} items sold)`,
-        reference: `${h.periodFrom || ""} – ${h.periodTo || ""}`.trim(),
-        amount: h.totalSales,
-      });
-    });
-
-  receipts
-    .filter((r) => isDateMatch(r.payment_date) && r.amount_received > 0)
-    .forEach((r) => {
-      detailedRevenueRows.push({
-        date: (r.payment_date || "").slice(0, 10),
-        stream: d.invoices || "Invoices (Paid)",
-        description: `${r.customer?.name || "Customer"} · ${r.payment_method.replace(/_/g, " ")}`,
-        reference: `${r.receipt_number}${r.invoice_reference_id ? ` / ${r.invoice_reference_id}` : ""}`,
-        amount: r.amount_received,
-      });
-    });
-
-  otherRevenues
-    .filter((r) => isDateMatch(r.date) && r.amount > 0)
-    .forEach((r) => {
-      detailedRevenueRows.push({
-        date: (r.date || "").slice(0, 10),
-        stream: r.source || d.otherCustom || "Other Revenue",
-        description: r.description || "—",
-        reference: r.id,
-        amount: r.amount,
-      });
-    });
-
-  detailedRevenueRows.sort((a, b) => a.date.localeCompare(b.date));
+  // Detailed line-item revenue ledger directly from the unified accounting engine
+  const detailedRevenueRows = snapshot.ledger.inflowEntries
+    .map((row) => ({
+      date: row.date,
+      stream: row.stream,
+      description: `${row.description} · ${row.paymentMethod}`,
+      reference: row.reference,
+      amount: row.amount,
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   const sortedExpenses = [...filteredExpenses].sort((a, b) =>
     (a.date || "").localeCompare(b.date || "")

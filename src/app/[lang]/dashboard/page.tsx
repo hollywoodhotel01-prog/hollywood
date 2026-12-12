@@ -11,6 +11,7 @@ import {
   getSaunaEarnedAmount,
   isActiveSaunaSession,
 } from "@/lib/financeCalculations";
+import { computeFinancialSnapshot } from "@/lib/accountingEngine";
 import {
   ReportPeriod,
   extractIsoDate,
@@ -38,10 +39,10 @@ import { createPortal } from "react-dom";
 export default function AdminDashboardPage() {
   const {
     bookings, inHouseGuests, roomsData, conferenceBookings, currentUser,
-    expenses, otherRevenues, saunaBookings, dailySalesHistory, customerAdvances,
+    expenses, otherRevenues, saunaBookings, dailySalesHistory, customerAdvances, dayClosures,
     staffUsers, createStaffUser, deleteStaffUser,
   } = useHotel();
-  const { receipts } = useFinance();
+  const { invoices, receipts } = useFinance();
   const { lang, dict } = useLanguage();
   const d = dict.dashboard;
 
@@ -273,23 +274,55 @@ export default function AdminDashboardPage() {
   const pendingConf = conferenceBookings.filter(b => b.status === "Pending").length;
   const occupancyRate = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0;
 
-  // ── Period Collected Revenue Breakdown ────────────────────────────
-  const roomCollectedCalc = collectedRoomBookings.reduce((s, b) => s + getBookingCollectedAmount(b), 0);
-  const advancesCollectedCalc = filteredAdvances.reduce((s, a) => s + (a.totalAmount || 0), 0);
-  const receiptsCollectedCalc = filteredReceipts.reduce((s, r) => s + (r.amount_received || 0), 0);
-  const saunaCollectedCalc = filteredPaidSauna.reduce((s, b) => s + getSaunaCollectedAmount(b), 0);
-  const eventsCollectedCalc = filteredPaidEvents.reduce((s, c) => s + getEventCollectedAmount(c), 0);
-  const posCollectedCalc = filteredDailySales.reduce((s, h) => s + (h.totalSales || 0), 0);
-  const otherCollectedCalc = filteredOtherRevenues.reduce((s, r) => s + (r.amount || 0), 0);
+  // ── Unified Accounting Engine Snapshot (100% consistent with Finance Hub & Reports) ──
+  const financeSnapshot = useMemo(
+    () =>
+      computeFinancialSnapshot(
+        {
+          bookings,
+          conferenceBookings,
+          saunaBookings,
+          dailySalesHistory,
+          expenses,
+          otherRevenues,
+          customerAdvances,
+          invoices,
+          receipts,
+          roomsData,
+          dayClosures,
+        },
+        period,
+        selectedDate,
+        lang
+      ),
+    [
+      bookings,
+      conferenceBookings,
+      saunaBookings,
+      dailySalesHistory,
+      expenses,
+      otherRevenues,
+      customerAdvances,
+      invoices,
+      receipts,
+      roomsData,
+      dayClosures,
+      period,
+      selectedDate,
+      lang,
+    ]
+  );
 
-  const totalRevenueCalc =
-    roomCollectedCalc +
-    advancesCollectedCalc +
-    receiptsCollectedCalc +
-    saunaCollectedCalc +
-    eventsCollectedCalc +
-    posCollectedCalc +
-    otherCollectedCalc;
+  // ── Period Collected Revenue Breakdown ────────────────────────────
+  const roomCollectedCalc = financeSnapshot.cash.roomCash;
+  const advancesCollectedCalc = financeSnapshot.cash.directAdvancesCash;
+  const receiptsCollectedCalc = financeSnapshot.cash.invoiceReceiptsCash;
+  const saunaCollectedCalc = financeSnapshot.cash.saunaCash;
+  const eventsCollectedCalc = financeSnapshot.cash.conferenceCash;
+  const posCollectedCalc = financeSnapshot.cash.diningPosCash;
+  const otherCollectedCalc = financeSnapshot.cash.otherRevenueCash;
+
+  const totalRevenueCalc = financeSnapshot.cash.netCashInflow;
 
   const revenueStreamBreakdown = [
     { key: "rooms", label: (d as any).roomBookings || "Room Payments", amount: roomCollectedCalc, color: "bg-emerald-500", text: "text-emerald-700" },
@@ -301,71 +334,15 @@ export default function AdminDashboardPage() {
     { key: "other", label: "Other Revenues", amount: otherCollectedCalc, color: "bg-green-500", text: "text-green-700" },
   ].filter((s) => s.amount > 0);
 
-  const collectedLineItems = [
-    ...collectedRoomBookings.map((b) => ({
-      id: `room-${b.id}`,
-      date: extractIsoDate(b.advanceDate || b.checkIn) || b.checkIn,
-      title: `${b.guestName} (${b.roomType})`,
-      source: b.paymentStatus === "Partially Paid" ? "Room Advance" : "Room Payment",
-      ref: b.id,
-      method: b.paymentMethod || "Cash",
-      amount: getBookingCollectedAmount(b),
-    })),
-    ...filteredAdvances.map((a) => ({
-      id: `adv-${a.id}`,
-      date: extractIsoDate(a.depositDate) || a.depositDate,
-      title: a.guestName,
-      source: "Customer Advance",
-      ref: a.bookingId || a.id,
-      method: a.paymentMethod || "Cash",
-      amount: a.totalAmount || 0,
-    })),
-    ...filteredReceipts.map((r) => ({
-      id: `rec-${r.id}`,
-      date: extractIsoDate(r.payment_date) || r.payment_date,
-      title: r.customer?.name || r.invoice_reference_id,
-      source: "Invoice Receipt",
-      ref: r.receipt_number,
-      method: r.payment_method,
-      amount: r.amount_received || 0,
-    })),
-    ...filteredPaidSauna.map((s) => ({
-      id: `sauna-${s.id}`,
-      date: extractIsoDate(s.date) || s.date,
-      title: `${s.guestName} (${s.sessionType})`,
-      source: s.paymentStatus === "Partially Paid" ? "Sauna Partial" : "Sauna Paid",
-      ref: s.id,
-      method: s.paymentMethod || "Cash",
-      amount: getSaunaCollectedAmount(s),
-    })),
-    ...filteredPaidEvents.map((c) => ({
-      id: `event-${c.id}`,
-      date: extractIsoDate(c.date) || c.date,
-      title: `${c.contactName} (${c.eventType})`,
-      source: "Event Payment",
-      ref: c.id,
-      method: c.paymentMethod || "Cash",
-      amount: getEventCollectedAmount(c),
-    })),
-    ...filteredDailySales.map((h) => ({
-      id: `pos-${h.date}`,
-      date: extractIsoDate(h.date) || h.date,
-      title: `SimbaPOS Daily Sales (${h.totalItemsSold} items)`,
-      source: "POS Sales",
-      ref: h.date,
-      method: "POS",
-      amount: h.totalSales || 0,
-    })),
-    ...filteredOtherRevenues.map((r) => ({
-      id: `other-${r.id}`,
-      date: extractIsoDate(r.date) || r.date,
-      title: `${r.source}: ${r.description}`,
-      source: "Other Revenue",
-      ref: r.id,
-      method: "Cash",
-      amount: r.amount || 0,
-    })),
-  ].sort((a, b) => b.date.localeCompare(a.date));
+  const collectedLineItems = financeSnapshot.ledger.inflowEntries.map((row) => ({
+    id: row.id,
+    date: row.date,
+    title: row.description,
+    source: row.stream,
+    ref: row.reference,
+    method: row.paymentMethod,
+    amount: row.amount,
+  }));
 
   // Unpaid / Pending Balances for the active period (NOT counted as collected cash)
   const unpaidItems = [

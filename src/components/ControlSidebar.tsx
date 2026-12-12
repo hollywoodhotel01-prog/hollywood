@@ -35,8 +35,7 @@ export default function ControlSidebar({ isOpen = false, onClose }: ControlSideb
     { name: d.roomsStatus, href: `/${lang}/dashboard/rooms`, icon: BedDouble },
     { name: d.cashier, href: `/${lang}/dashboard/cashier`, icon: CreditCard },
     { name: d.receptionist, href: `/${lang}/dashboard/receptionist`, icon: ClipboardList },
-    { name: d.dailyFinance, href: `/${lang}/dashboard/finance`, icon: LineChart },
-    { name: d.accountant || "Accountant", href: `/${lang}/dashboard/accountant`, icon: DollarSign },
+    { name: d.financeHub || d.dailyFinance, href: `/${lang}/dashboard/finance`, icon: LineChart },
     { name: d.invoices, href: `/${lang}/dashboard/invoices`, icon: FileText },
     { name: d.receipts, href: `/${lang}/dashboard/receipts`, icon: Receipt },
     { name: d.reports, href: `/${lang}/dashboard/reports`, icon: PieChart },
@@ -56,8 +55,7 @@ export default function ControlSidebar({ isOpen = false, onClose }: ControlSideb
   ];
 
   const accountantLinks = [
-    { name: d.dailyFinance, href: `/${lang}/dashboard/finance`, icon: LineChart },
-    { name: d.accountant || "Accountant", href: `/${lang}/dashboard/accountant`, icon: DollarSign },
+    { name: d.financeHub || d.dailyFinance, href: `/${lang}/dashboard/finance`, icon: LineChart },
     { name: d.reports, href: `/${lang}/dashboard/reports`, icon: PieChart },
     { name: d.allBookings, href: `/${lang}/dashboard/bookings`, icon: Calendar },
     { name: d.cashier, href: `/${lang}/dashboard/cashier`, icon: CreditCard },

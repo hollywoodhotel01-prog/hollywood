@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { BedDouble, CheckCircle, Users, Calendar, CalendarDays, LogOut, ClipboardList, X, BarChart3, TrendingUp, DollarSign, Flame, Sparkles, Plus, Edit2, Check, Printer, ArrowRight } from "lucide-react";
+import { BedDouble, CheckCircle, Users, Calendar, CalendarDays, LogOut, ClipboardList, X, BarChart3, TrendingUp, DollarSign, Flame, Sparkles, Plus, Edit2, Check, Printer, ArrowRight, Wallet } from "lucide-react";
 import EmailPaginationBar, { paginateSlice } from "@/components/EmailPaginationBar";
 import PendingBookingsHub from "@/components/PendingBookingsHub";
 import { useHotel, SaunaBooking, DEFAULT_SAUNA_PRICE, Booking, ConferenceBooking } from "@/context/HotelContext";
@@ -60,6 +60,7 @@ export default function ReceptionistDashboardPage() {
     deleteSaunaBooking,
     updateRoomStatus,
     dailySalesHistory,
+    customerAdvances,
   } = useHotel();
   const { lang, dict } = useLanguage();
   const d = dict.dashboard as any;
@@ -700,6 +701,34 @@ export default function ReceptionistDashboardPage() {
               <h2 className="text-2xl font-black text-black">{d.abantuBariMubyumba}</h2>
               <span className="bg-gold/20 text-black px-3 py-1 rounded-lg text-sm font-black border border-gold/30">{inHouseGuests.length}</span>
             </div>
+            {(() => {
+              const activeCredits = (customerAdvances || []).filter(
+                (a) =>
+                  a.status === "Active" &&
+                  (a.balanceRemaining ?? Math.max(0, a.totalAmount - a.consumedAmount - (a.refundedAmount || 0))) > 0
+              );
+              if (activeCredits.length === 0) return null;
+              return (
+                <div className="px-6 py-3 bg-amber-50/80 border-b border-amber-200 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-black text-amber-900">
+                    <Wallet size={14} className="text-amber-600" /> Active Guest Advances at Accounts:
+                  </span>
+                  {activeCredits.slice(0, 6).map((adv) => {
+                    const rem =
+                      adv.balanceRemaining ??
+                      Math.max(0, adv.totalAmount - adv.consumedAmount - (adv.refundedAmount || 0));
+                    return (
+                      <span
+                        key={adv.id}
+                        className="px-2.5 py-1 rounded-full bg-white border border-amber-300 font-bold text-amber-950"
+                      >
+                        {adv.guestName}: <strong className="text-amber-700">RWF {rem.toLocaleString()}</strong>
+                      </span>
+                    );
+                  })}
+                </div>
+              );
+            })()}
             <div className="overflow-x-auto pb-4">
               <table className="w-full text-left text-sm min-w-[800px]">
                 <thead className="bg-white text-gray-400 border-b-2 border-gray-100">
@@ -718,6 +747,27 @@ export default function ReceptionistDashboardPage() {
                       <td className="px-6 py-5 whitespace-nowrap">
                         <p className="font-bold text-black">{guest.fullName}</p>
                         <p className="text-xs text-gray-400 font-medium">{guest.idNumber}</p>
+                        {(() => {
+                          const guestCredit = (customerAdvances || [])
+                            .filter(
+                              (a) =>
+                                a.status === "Active" &&
+                                a.guestName.toLowerCase().trim() === guest.fullName.toLowerCase().trim()
+                            )
+                            .reduce(
+                              (sum, a) =>
+                                sum +
+                                (a.balanceRemaining ??
+                                  Math.max(0, a.totalAmount - a.consumedAmount - (a.refundedAmount || 0))),
+                              0
+                            );
+                          if (guestCredit <= 0) return null;
+                          return (
+                            <span className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black">
+                              <Wallet size={10} /> Advance Credit: RWF {guestCredit.toLocaleString()}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="px-6 py-5 font-black text-black whitespace-nowrap">{guest.roomAssigned}</td>
                       <td className="px-6 py-5 text-gray-600 font-medium whitespace-nowrap">{guest.nationality}</td>

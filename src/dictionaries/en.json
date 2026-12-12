@@ -342,12 +342,15 @@
     "otherCustom": "Other / Custom",
     "uncategorized": "Uncategorized",
     "dailyFinance": "Daily Finance",
+    "financeHub": "Finance & Accounting",
     "receipts": "Receipts",
     "amountPaid": "Amount Paid (RWF)",
     "paymentMethod": "Payment Method"
   },
   "finance": {
-    "pageTitle": "Daily Finance Powerhouse",
+    "pageTitle": "Finance & Accounting Hub",
+    "hubTitle": "Finance & Accounting Hub",
+    "hubSubtitle": "Unified hotel cash reconciliation, USALI earned revenue, expenses, AR aging, unearned deposits & RRA VAT.",
     "pageSubtitle": "Track all inflows and outflows to see your true net balance.",
     "grossRevenue": "Gross Revenue",
     "totalExpenditures": "Total Expenditures",

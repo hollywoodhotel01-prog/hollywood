@@ -9,7 +9,12 @@ import {
 } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import { authFetch } from "@/lib/authFetch";
-import { CustomerAdvance } from "@/types/finance";
+import {
+  AdvanceConsumptionDepartment,
+  AdvanceConsumptionEntry,
+  CustomerAdvance,
+  DayClosure,
+} from "@/types/finance";
 import {
   STORES,
   getAllFromStore,
@@ -92,8 +97,10 @@ export interface ConferenceBooking {
   requirements: string;
   status: "Pending" | "Confirmed" | "Completed" | "Declined";
   amount?: number;
+  paidAmount?: number;
   paymentMethod?: string;
   paymentStatus?: "Full Paid" | "Partially Paid" | "Not Yet Paid";
+  paymentDate?: string;
   createdAt?: string;
 }
 
@@ -110,8 +117,10 @@ export interface SaunaBooking {
   status: SaunaBookingStatus;
   price: number;
   amount: number;
+  paidAmount?: number;
   paymentMethod?: string;
   paymentStatus?: "Full Paid" | "Partially Paid" | "Not Yet Paid";
+  paymentDate?: string;
   notes?: string;
   roomNumber?: string;
   createdAt?: string;
@@ -125,6 +134,9 @@ export interface Expense {
   description: string;
   amount: number;
   date: string;
+  paymentMethod?: string;
+  reference?: string;
+  recordedBy?: string;
 }
 
 export interface OtherRevenue {
@@ -133,6 +145,9 @@ export interface OtherRevenue {
   description: string;
   amount: number;
   date: string;
+  paymentMethod?: string;
+  reference?: string;
+  recordedBy?: string;
 }
 
 export interface InHouseGuest {
@@ -216,7 +231,6 @@ interface HotelContextType {
   fetchStaffUsers: () => Promise<StaffUserItem[]>;
   createStaffUser: (data: { email: string; password: string; displayName?: string; role: UserRole }) => Promise<StaffUserItem>;
   deleteStaffUser: (uid: string, email?: string) => Promise<void>;
-  demoAccounts: { email: string; password: string; role: UserRole }[];
   bookings: Booking[];
   addBooking: (
     booking: Omit<Booking, "id" | "status" | "amount"> & {
@@ -267,19 +281,29 @@ interface HotelContextType {
   deleteSaunaBooking: (id: string) => Promise<void>;
   customerAdvances: CustomerAdvance[];
   addCustomerAdvance: (advance: Omit<CustomerAdvance, "id" | "createdAt">) => Promise<CustomerAdvance>;
-  recordAdvanceConsumption: (id: string, amountToConsume: number, note?: string) => Promise<void>;
+  recordAdvanceConsumption: (
+    id: string,
+    amountToConsume: number,
+    noteOrOptions?:
+      | string
+      | {
+          department: AdvanceConsumptionDepartment;
+          reason: string;
+          date?: string;
+          mode?: "direct_service" | "bill_settlement";
+          targetType?: "booking" | "conference" | "sauna" | "invoice";
+          targetId?: string;
+          targetLabel?: string;
+        }
+  ) => Promise<void>;
+  refundCustomerAdvance: (id: string, refundAmount: number, reason: string, refundDate?: string) => Promise<void>;
   deleteCustomerAdvance: (id: string) => Promise<void>;
+  dayClosures: DayClosure[];
+  closeBusinessDay: (payload: Omit<DayClosure, "id" | "status" | "closedAt" | "closedBy"> & { closedBy?: string }) => Promise<DayClosure>;
+  reopenBusinessDay: (date: string, reason?: string) => Promise<void>;
 }
 
 const HotelContext = createContext<HotelContextType | undefined>(undefined);
-
-export const DEMO_ACCOUNTS = [
-  { email: "admin@hollywoodhotel.rw", password: "Admin@2050", role: "admin" as UserRole },
-  { email: "manager@hollywoodhotel.rw", password: "Manager@2050", role: "manager" as UserRole },
-  { email: "cashier@hollywoodhotel.rw", password: "Cashier@2050", role: "cashier" as UserRole },
-  { email: "reception@hollywoodhotel.rw", password: "Recept@2050", role: "receptionist" as UserRole },
-  { email: "accounts@hollywoodhotel.rw", password: "Account@2050", role: "accountant" as UserRole },
-];
 
 function ensureUniqueIds<T extends { id: string }>(items: T[]): T[] {
   const seen = new Map<string, number>();
@@ -312,6 +336,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
   const [otherRevenues, setOtherRevenues] = useState<OtherRevenue[]>([]);
   const [saunaBookings, setSaunaBookings] = useState<SaunaBooking[]>([]);
   const [customerAdvances, setCustomerAdvances] = useState<CustomerAdvance[]>([]);
+  const [dayClosures, setDayClosures] = useState<DayClosure[]>([]);
   const [staffUsers, setStaffUsers] = useState<StaffUserItem[]>([]);
 
   // 1. Initial Local Cache Hydration (IndexedDB)
@@ -328,6 +353,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
           cachedRevenues,
           cachedHistory,
           cachedAdvances,
+          cachedClosures,
           cachedStaff,
           cachedAuth,
         ] = await Promise.all([
@@ -340,6 +366,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
           getAllFromStore<OtherRevenue>(STORES.OTHER_REVENUES),
           getAllFromStore<any>(STORES.SALES_HISTORY),
           getAllFromStore<CustomerAdvance>(STORES.ADVANCES),
+          getAllFromStore<DayClosure>(STORES.DAY_CLOSURES),
           getAllFromStore<StaffUserItem>(STORES.STAFF),
           getMetadata<AuthUser>("cachedAuthUser"),
         ]);
@@ -356,6 +383,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         if (cachedRevenues.length > 0) setOtherRevenues(ensureUniqueIds(cachedRevenues));
         if (cachedHistory.length > 0) setDailySalesHistory(cachedHistory);
         if (cachedAdvances.length > 0) setCustomerAdvances(ensureUniqueIds(cachedAdvances));
+        if (cachedClosures.length > 0) setDayClosures(ensureUniqueIds(cachedClosures));
         if (cachedStaff.length > 0) setStaffUsers(cachedStaff);
 
         // Restore cached offline session if available
@@ -520,6 +548,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         historyRes,
         saunaRes,
         advancesRes,
+        closuresRes,
       ] = await Promise.all([
         authFetch("/api/rooms"),
         authFetch("/api/bookings"),
@@ -530,6 +559,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         authFetch("/api/reports/history"),
         authFetch("/api/sauna"),
         authFetch("/api/advances"),
+        authFetch("/api/day-close"),
       ]);
 
       const [
@@ -542,6 +572,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         historyJson,
         saunaJson,
         advancesJson,
+        closuresJson,
       ] = await Promise.all([
         safeJson(roomsRes),
         safeJson(bookingsRes),
@@ -552,6 +583,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         safeJson(historyRes),
         safeJson(saunaRes),
         safeJson(advancesRes),
+        safeJson(closuresRes),
       ]);
 
       const pendingQueue = await getPendingSyncQueue().catch(() => []);
@@ -601,6 +633,11 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         const valid = ensureUniqueIds<CustomerAdvance>(advancesJson.advances);
         setCustomerAdvances(valid);
         replaceStoreData(STORES.ADVANCES, valid).catch(console.error);
+      }
+      if (!hasPendingFor("/api/day-close") && closuresJson.success && Array.isArray(closuresJson.closures)) {
+        const valid = ensureUniqueIds<DayClosure>(closuresJson.closures);
+        setDayClosures(valid);
+        replaceStoreData(STORES.DAY_CLOSURES, valid).catch(console.error);
       }
     } catch (e) {
       console.warn("Could not fetch server data (offline fallback active):", e);
@@ -694,23 +731,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         err?.message?.includes("network");
 
       if (isOfflineErr) {
-        // Offline Authentication Fallback: verify demo password or match already-cached session
-        const matchedDemo = DEMO_ACCOUNTS.find(
-          (d) => d.email.toLowerCase() === lowerEmail && d.password === password
-        );
-
-        if (matchedDemo) {
-          const fallbackUser: AuthUser = {
-            email: matchedDemo.email,
-            role: matchedDemo.role,
-            uid: `offline-${Date.now()}`,
-            displayName: STAFF_ROSTER[lowerEmail]?.displayName || "Staff (Offline)",
-          };
-          setCurrentUser(fallbackUser);
-          await setMetadata("cachedAuthUser", fallbackUser);
-          return fallbackUser;
-        }
-
+        // Offline Authentication Fallback: only allow resuming an already-verified cached session
         const cachedAuth = await getMetadata<AuthUser>("cachedAuthUser").catch(() => null);
         if (cachedAuth && cachedAuth.email.toLowerCase() === lowerEmail) {
           setCurrentUser(cachedAuth);
@@ -977,6 +998,8 @@ export function HotelProvider({ children }: { children: ReactNode }) {
     const newExpense: Expense = {
       ...expense,
       id: `EXP-${Date.now()}`,
+      paymentMethod: expense.paymentMethod || "Cash",
+      recordedBy: expense.recordedBy || currentUser?.displayName || currentUser?.email || "",
     };
     setExpenses((prev) => [newExpense, ...prev]);
     putItemToStore(STORES.EXPENSES, newExpense).catch(console.error);
@@ -1003,6 +1026,8 @@ export function HotelProvider({ children }: { children: ReactNode }) {
     const newRevenue: OtherRevenue = {
       ...revenue,
       id: `OREV-${Date.now()}`,
+      paymentMethod: revenue.paymentMethod || "Cash",
+      recordedBy: revenue.recordedBy || currentUser?.displayName || currentUser?.email || "",
     };
     setOtherRevenues((prev) => [newRevenue, ...prev]);
     putItemToStore(STORES.OTHER_REVENUES, newRevenue).catch(console.error);
@@ -1237,30 +1262,143 @@ export function HotelProvider({ children }: { children: ReactNode }) {
     return saved;
   };
 
-  const recordAdvanceConsumption = async (id: string, amountToConsume: number, note?: string) => {
+  const recordAdvanceConsumption = async (
+    id: string,
+    amountToConsume: number,
+    noteOrOptions?:
+      | string
+      | {
+          department: AdvanceConsumptionDepartment;
+          reason: string;
+          date?: string;
+          mode?: "direct_service" | "bill_settlement";
+          targetType?: "booking" | "conference" | "sauna" | "invoice";
+          targetId?: string;
+          targetLabel?: string;
+        }
+  ) => {
+    const opts =
+      typeof noteOrOptions === "string" || !noteOrOptions
+        ? {
+            department: "Other Services" as AdvanceConsumptionDepartment,
+            reason: noteOrOptions || "Service consumption",
+            date: new Date().toISOString().split("T")[0],
+            mode: "direct_service" as const,
+          }
+        : {
+            department: noteOrOptions.department,
+            reason: noteOrOptions.reason,
+            date: noteOrOptions.date || new Date().toISOString().split("T")[0],
+            mode: noteOrOptions.mode || ("direct_service" as const),
+            targetType: noteOrOptions.targetType,
+            targetId: noteOrOptions.targetId,
+            targetLabel: noteOrOptions.targetLabel,
+          };
+
+    const actor = currentUser?.displayName || currentUser?.email || "Accountant";
+    const consumptionEntry: AdvanceConsumptionEntry = {
+      id: `CONS-${Date.now()}`,
+      date: opts.date,
+      amount: Math.max(0, amountToConsume),
+      mode: opts.mode,
+      department: opts.department,
+      reason: opts.reason,
+      targetType: opts.targetType,
+      targetId: opts.targetId,
+      targetLabel: opts.targetLabel,
+      recordedBy: actor,
+      createdAt: new Date().toISOString(),
+    };
+
+    const noteText =
+      opts.mode === "bill_settlement"
+        ? `Applied RWF ${amountToConsume.toLocaleString()} to ${opts.targetLabel || opts.targetId || "bill"} on ${opts.date}`
+        : `${opts.department}: ${opts.reason} (-RWF ${amountToConsume.toLocaleString()} on ${opts.date})`;
+
     setCustomerAdvances((prev) =>
       prev.map((a) => {
-        if (a.id === id) {
-          const newConsumed = (a.consumedAmount || 0) + amountToConsume;
-          const newBalance = Math.max(0, (a.totalAmount || 0) - newConsumed);
-          const updated = {
-            ...a,
-            consumedAmount: newConsumed,
-            balanceRemaining: newBalance,
-            notes: note ? `${a.notes || ""}; ${note}` : a.notes,
-          };
-          putItemToStore(STORES.ADVANCES, updated).catch(console.error);
-          return updated;
-        }
-        return a;
+        if (a.id !== id) return a;
+        const refunded = a.refundedAmount || 0;
+        const available = Math.max(0, (a.totalAmount || 0) - (a.consumedAmount || 0) - refunded);
+        const applied = Math.min(available, Math.max(0, amountToConsume));
+        const newConsumed = (a.consumedAmount || 0) + applied;
+        const newBalance = Math.max(0, (a.totalAmount || 0) - newConsumed - refunded);
+        const updatedEntry = { ...consumptionEntry, amount: applied };
+        const updated: CustomerAdvance = {
+          ...a,
+          consumedAmount: newConsumed,
+          balanceRemaining: newBalance,
+          status: newBalance <= 0 ? "Fully Consumed" : "Active",
+          consumptions: [...(a.consumptions || []), updatedEntry],
+          notes: a.notes ? `${a.notes} | ${noteText}` : noteText,
+        };
+        putItemToStore(STORES.ADVANCES, updated).catch(console.error);
+        return updated;
       })
     );
 
     syncEngine.queueMutation(
       "/api/advances",
       "PUT",
-      { id, addConsumption: amountToConsume, notes: note, appendNote: true },
+      {
+        id,
+        addConsumption: amountToConsume,
+        consumptionDate: opts.date,
+        department: opts.department,
+        consumptionEntry,
+        notes: noteText,
+        appendNote: true,
+      },
       `Record advance consumption RWF ${amountToConsume} for ${id}`
+    ).catch(console.error);
+  };
+
+  const refundCustomerAdvance = async (
+    id: string,
+    refundAmount: number,
+    reason: string,
+    refundDate?: string
+  ) => {
+    const dateIso = refundDate || new Date().toISOString().split("T")[0];
+    const actor = currentUser?.displayName || currentUser?.email || "Accountant";
+    setCustomerAdvances((prev) =>
+      prev.map((a) => {
+        if (a.id !== id) return a;
+        const currentRemaining =
+          a.balanceRemaining !== undefined
+            ? a.balanceRemaining
+            : Math.max(0, a.totalAmount - a.consumedAmount - (a.refundedAmount || 0));
+        const actualRefund = Math.min(currentRemaining, Math.max(0, refundAmount));
+        const newRefunded = (a.refundedAmount || 0) + actualRefund;
+        const newBalance = Math.max(0, a.totalAmount - a.consumedAmount - newRefunded);
+        const auditNote = `Refunded RWF ${actualRefund.toLocaleString()} on ${dateIso} by ${actor} (${reason})`;
+        const updated: CustomerAdvance = {
+          ...a,
+          refundedAmount: newRefunded,
+          refundDate: dateIso,
+          refundReason: reason,
+          refundedBy: actor,
+          balanceRemaining: newBalance,
+          status: newBalance <= 0 ? "Refunded" : "Active",
+          notes: a.notes ? `${a.notes} | ${auditNote}` : auditNote,
+        };
+        putItemToStore(STORES.ADVANCES, updated).catch(console.error);
+        return updated;
+      })
+    );
+
+    syncEngine.queueMutation(
+      "/api/advances",
+      "PUT",
+      {
+        id,
+        action: "refund",
+        refundAmount,
+        refundReason: reason,
+        refundDate: dateIso,
+        refundedBy: actor,
+      },
+      `Refund advance RWF ${refundAmount} for ${id}`
     ).catch(console.error);
   };
 
@@ -1272,6 +1410,52 @@ export function HotelProvider({ children }: { children: ReactNode }) {
       "DELETE",
       null,
       `Delete customer advance ${id}`
+    ).catch(console.error);
+  };
+
+  const closeBusinessDay = async (
+    payload: Omit<DayClosure, "id" | "status" | "closedAt" | "closedBy"> & { closedBy?: string }
+  ): Promise<DayClosure> => {
+    const closure: DayClosure = {
+      ...payload,
+      id: `CLOSE-${payload.date}`,
+      status: "Closed",
+      closedBy: payload.closedBy || currentUser?.displayName || currentUser?.email || "Accountant",
+      closedAt: new Date().toISOString(),
+    };
+    setDayClosures((prev) => [closure, ...prev.filter((c) => c.date !== closure.date)]);
+    await putItemToStore(STORES.DAY_CLOSURES, closure);
+    syncEngine.queueMutation(
+      "/api/day-close",
+      "POST",
+      closure,
+      `Night audit day close for ${closure.date}`
+    ).catch(console.error);
+    return closure;
+  };
+
+  const reopenBusinessDay = async (date: string, reason?: string) => {
+    const actor = currentUser?.displayName || currentUser?.email || "Accountant";
+    const now = new Date().toISOString();
+    setDayClosures((prev) =>
+      prev.map((c) => {
+        if (c.date !== date) return c;
+        const updated: DayClosure = {
+          ...c,
+          status: "Reopened",
+          reopenedBy: actor,
+          reopenedAt: now,
+          notes: reason ? `${c.notes ? `${c.notes} | ` : ""}Reopened: ${reason}` : c.notes,
+        };
+        putItemToStore(STORES.DAY_CLOSURES, updated).catch(console.error);
+        return updated;
+      })
+    );
+    syncEngine.queueMutation(
+      "/api/day-close",
+      "PUT",
+      { date, reason, reopenedBy: actor },
+      `Reopen business day ${date}`
     ).catch(console.error);
   };
 
@@ -1291,7 +1475,6 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         fetchStaffUsers,
         createStaffUser: createStaffUserHandler,
         deleteStaffUser: deleteStaffUserHandler,
-        demoAccounts: DEMO_ACCOUNTS,
         bookings,
         addBooking,
         updateBooking,
@@ -1327,7 +1510,11 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         customerAdvances,
         addCustomerAdvance,
         recordAdvanceConsumption,
+        refundCustomerAdvance,
         deleteCustomerAdvance,
+        dayClosures,
+        closeBusinessDay,
+        reopenBusinessDay,
       }}
     >
       {children}

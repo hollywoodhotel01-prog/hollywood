@@ -12,13 +12,13 @@ export const DEFAULT_VENDOR: VendorInfo = {
   name: "Hollywood Hotel",
   email: "hollywoodhotel01@gmail.com",
   phone: "+250 788 876 479",
-  address: "Rwimiyaga, Nyagatare, Rwanda",
-  tax_id: "TIN-102938475",
+  address: "Rwimiyaga, Nyagatare District, Rwanda",
+  tax_id: "TIN: Configure in Finance Settings",
   bank_name: "Bank of Kigali",
   account_name: "Hollywood Hotel Ltd",
-  account_number: "00045-0129384-88",
+  account_number: "Configure Bank Account",
   swift_code: "BOKIRWXX",
-  momo_code: "*182*8*1*558291# (HOLLYWOOD HOTEL)",
+  momo_code: "MoMo Merchant — Configure Code",
 };
 
 export interface ServicePreset {
@@ -29,19 +29,21 @@ export interface ServicePreset {
   tax_rate_percent: number;
 }
 
+// Standard RWF hotel tariff presets (VAT 18% RRA applicable)
 export const HOTEL_SERVICE_PRESETS: ServicePreset[] = [
-  { id: "SR-01", name: "Standard Room (Nightly)", category: "Accommodation", unit_price: 80, tax_rate_percent: 18 },
-  { id: "DR-01", name: "Deluxe Room (Nightly)", category: "Accommodation", unit_price: 120, tax_rate_percent: 18 },
-  { id: "ER-01", name: "Executive Room (Nightly)", category: "Accommodation", unit_price: 150, tax_rate_percent: 18 },
-  { id: "ST-01", name: "Presidential Suite (Nightly)", category: "Accommodation", unit_price: 300, tax_rate_percent: 18 },
-  { id: "CH-01", name: "Conference Hall Rental (Full Day)", category: "Conference", unit_price: 450, tax_rate_percent: 18 },
-  { id: "CH-02", name: "Conference Hall Rental (Half Day)", category: "Conference", unit_price: 250, tax_rate_percent: 18 },
-  { id: "CAT-01", name: "Executive Catering / Buffet (Per Person)", category: "Dining", unit_price: 35, tax_rate_percent: 18 },
-  { id: "CB-01", name: "Coffee Break & Pastries Package", category: "Dining", unit_price: 12, tax_rate_percent: 18 },
-  { id: "GYM-01", name: "Gym & Fitness Day Pass", category: "Wellness", unit_price: 15, tax_rate_percent: 18 },
-  { id: "SPA-01", name: "Spa & Salon Full Body Treatment", category: "Wellness", unit_price: 60, tax_rate_percent: 18 },
-  { id: "TR-01", name: "Kigali Airport Shuttle Transfer", category: "Transport", unit_price: 75, tax_rate_percent: 18 },
-  { id: "LND-01", name: "Express Guest Laundry Service", category: "Other", unit_price: 25, tax_rate_percent: 18 },
+  { id: "SR-01", name: "Standard Room (Nightly)", category: "Accommodation", unit_price: 50000, tax_rate_percent: 18 },
+  { id: "SUP-01", name: "Superior Room (Nightly)", category: "Accommodation", unit_price: 80000, tax_rate_percent: 18 },
+  { id: "DR-01", name: "Deluxe Room (Nightly)", category: "Accommodation", unit_price: 120000, tax_rate_percent: 18 },
+  { id: "ER-01", name: "Executive Suite (Nightly)", category: "Accommodation", unit_price: 200000, tax_rate_percent: 18 },
+  { id: "ST-01", name: "Presidential Suite (Nightly)", category: "Accommodation", unit_price: 250000, tax_rate_percent: 18 },
+  { id: "CH-01", name: "Conference Hall Rental (Full Day)", category: "Conference", unit_price: 350000, tax_rate_percent: 18 },
+  { id: "CH-02", name: "Conference Hall Rental (Half Day)", category: "Conference", unit_price: 200000, tax_rate_percent: 18 },
+  { id: "CAT-01", name: "Executive Catering / Buffet (Per Person)", category: "Dining", unit_price: 25000, tax_rate_percent: 18 },
+  { id: "CB-01", name: "Coffee Break & Pastries Package", category: "Dining", unit_price: 10000, tax_rate_percent: 18 },
+  { id: "GYM-01", name: "Gym & Fitness Day Pass", category: "Wellness", unit_price: 10000, tax_rate_percent: 18 },
+  { id: "SPA-01", name: "Sauna & Wellness Session", category: "Wellness", unit_price: 15000, tax_rate_percent: 18 },
+  { id: "TR-01", name: "Airport / Regional Shuttle Transfer", category: "Transport", unit_price: 80000, tax_rate_percent: 18 },
+  { id: "LND-01", name: "Express Guest Laundry Service", category: "Other", unit_price: 15000, tax_rate_percent: 18 },
 ];
 
 /**
@@ -221,6 +223,8 @@ export function generateTxnReference(method: PaymentMethod): string {
       return `CSH-REC-${randomDigits}`;
     case "CHEQUE":
       return `CHQ-${randomDigits}`;
+    case "ADVANCE_CREDIT":
+      return `ADV-CRD-${randomDigits}`;
     default:
       return `TXN-${randomDigits}`;
   }
@@ -256,18 +260,43 @@ export function getSaunaEarnedAmount(session: SaunaRevenueInput): number {
 
 /**
  * Computes cash actually collected for a Sauna session based on paymentStatus.
+ * Never fabricates a guessed amount when "Partially Paid" lacks an explicit paidAmount.
  */
 export function getSaunaCollectedAmount(session: SaunaRevenueInput): number {
   if (!isActiveSaunaSession(session.status)) return 0;
   const total = getSaunaEarnedAmount(session);
   if (session.paymentStatus === "Full Paid") return total;
   if (session.paymentStatus === "Partially Paid") {
-    if (session.paidAmount !== undefined) {
-      return Math.max(0, Number(session.paidAmount) || 0);
+    if (session.paidAmount !== undefined && Number(session.paidAmount) > 0) {
+      const paid = Math.max(0, Number(session.paidAmount) || 0);
+      return total > 0 ? Math.min(total, paid) : paid;
     }
-    return Math.round(total / 2);
+    return 0;
   }
   return 0;
+}
+
+/**
+ * Computes remaining unpaid balance on an active Sauna session.
+ */
+export function getSaunaUnpaidBalance(session: SaunaRevenueInput): number {
+  if (!isActiveSaunaSession(session.status)) return 0;
+  const total = getSaunaEarnedAmount(session);
+  return Math.max(0, total - getSaunaCollectedAmount(session));
+}
+
+/**
+ * Returns true when a Partially Paid sauna or event record has no explicit paidAmount recorded.
+ */
+export function hasUnverifiedPartialPayment(record: {
+  status?: string;
+  paymentStatus?: string;
+  paidAmount?: number;
+  amount?: number;
+}): boolean {
+  if (record.status === "Cancelled" || record.status === "Declined") return false;
+  if (record.paymentStatus !== "Partially Paid") return false;
+  return !(record.paidAmount !== undefined && Number(record.paidAmount) > 0);
 }
 
 export interface BookingRevenueInput {
@@ -324,16 +353,35 @@ export interface EventRevenueInput {
 
 /**
  * Computes actual cash collected for a conference/event booking.
+ * Never fabricates a guessed amount when "Partially Paid" lacks an explicit paidAmount.
  */
 export function getEventCollectedAmount(event: EventRevenueInput): number {
   if (event.status === "Declined") return 0;
   const total = Math.max(0, Number(event.amount || 0));
   if (event.paymentStatus === "Full Paid") return total;
   if (event.paymentStatus === "Partially Paid") {
-    if (event.paidAmount !== undefined) {
-      return Math.max(0, Number(event.paidAmount) || 0);
+    if (event.paidAmount !== undefined && Number(event.paidAmount) > 0) {
+      const paid = Math.max(0, Number(event.paidAmount) || 0);
+      return total > 0 ? Math.min(total, paid) : paid;
     }
-    return Math.round(total / 2);
+    return 0;
   }
   return 0;
+}
+
+/**
+ * Computes earned revenue for a Confirmed or Completed conference/event booking.
+ */
+export function getEventEarnedAmount(event: EventRevenueInput): number {
+  if (event.status !== "Confirmed" && event.status !== "Completed") return 0;
+  return Math.max(0, Number(event.amount || 0));
+}
+
+/**
+ * Computes remaining unpaid balance on a Confirmed or Completed conference/event booking.
+ */
+export function getEventUnpaidBalance(event: EventRevenueInput): number {
+  const earned = getEventEarnedAmount(event);
+  if (earned <= 0) return 0;
+  return Math.max(0, earned - getEventCollectedAmount(event));
 }

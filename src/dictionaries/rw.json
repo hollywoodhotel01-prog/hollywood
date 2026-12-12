@@ -342,12 +342,15 @@
     "otherCustom": "Ibindi",
     "uncategorized": "Ibitazwi",
     "dailyFinance": "Imari ya Buri Munsi",
+    "financeHub": "Imari n'Ibaruramari",
     "receipts": "Inyemezabwishyu (Kwishyura)",
     "amountPaid": "Amafaranga Yishyuwe (RWF)",
     "paymentMethod": "Uburyo bwo Kwishyura"
   },
   "finance": {
-    "pageTitle": "Imari ya Buri Munsi",
+    "pageTitle": "Ikigo cy'Imari n'Ibaruramari",
+    "hubTitle": "Ikigo cy'Imari n'Ibaruramari",
+    "hubSubtitle": "Ugenzure cash yinjiye, inyungu nyakuri (USALI), ibyasohotse, imyenda, avanse, n'umusoro wa RRA (VAT 18%).",
     "pageSubtitle": "Kwirikirana amafaranga yinjiye n'ayasohotse kugira ngo umenye inyungu nyakuri.",
     "grossRevenue": "Inyungu Yose",
     "totalExpenditures": "Ibyakoreshejwe Byose",

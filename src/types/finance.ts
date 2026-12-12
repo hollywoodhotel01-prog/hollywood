@@ -18,6 +18,7 @@ export type PaymentMethod =
   | "MOBILE_MONEY"
   | "CASH"
   | "CHEQUE"
+  | "ADVANCE_CREDIT"
   | "OTHER";
 
 export type CurrencyCode = "USD" | "RWF" | "EUR" | "UGX" | "GBP";
@@ -118,6 +119,28 @@ export interface PaymentSubmission {
   notes?: string;
 }
 
+export type AdvanceConsumptionDepartment =
+  | "Rooms"
+  | "Dining & Bar"
+  | "Sauna & Wellness"
+  | "Conference & Events"
+  | "Other Services"
+  | "Bill Settlement";
+
+export interface AdvanceConsumptionEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  amount: number;
+  mode: "direct_service" | "bill_settlement";
+  department: AdvanceConsumptionDepartment;
+  reason: string;
+  targetType?: "booking" | "conference" | "sauna" | "invoice";
+  targetId?: string;
+  targetLabel?: string;
+  recordedBy?: string;
+  createdAt: string;
+}
+
 export interface CustomerAdvance {
   id: string;
   guestName: string;
@@ -130,6 +153,36 @@ export interface CustomerAdvance {
   paymentMethod: PaymentMethod | string;
   status: "Active" | "Fully Consumed" | "Refunded";
   notes?: string;
+  consumptions?: AdvanceConsumptionEntry[];
+  refundedAmount?: number;
+  refundDate?: string;
+  refundReason?: string;
+  refundedBy?: string;
   createdAt?: string;
 }
+
+export interface DayClosure {
+  id: string;
+  date: string; // YYYY-MM-DD
+  status: "Closed" | "Reopened";
+  expectedCash: number;
+  actualCash: number;
+  expectedMomo: number;
+  actualMomo: number;
+  expectedBank: number;
+  actualBank: number;
+  expectedCard: number;
+  actualCard: number;
+  totalExpected: number;
+  totalActual: number;
+  variance: number;
+  totalExpenses: number;
+  netCashInHand: number;
+  notes?: string;
+  closedBy: string;
+  closedAt: string;
+  reopenedBy?: string;
+  reopenedAt?: string;
+}
+
 

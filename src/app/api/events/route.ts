@@ -25,6 +25,8 @@ const EVENT_HEADERS = [
   'PaymentMethod',
   'PaymentStatus',
   'Amount',
+  'PaidAmount',
+  'PaymentDate',
   'CreatedAt',
 ];
 
@@ -62,6 +64,8 @@ export async function GET(req: Request) {
           paymentMethod: row.get('PaymentMethod') || 'Cash',
           paymentStatus: row.get('PaymentStatus') || 'Not Yet Paid',
           amount: parseFloat(row.get('Amount') || '0') || 0,
+          paidAmount: row.get('PaidAmount') !== undefined && row.get('PaidAmount') !== '' ? (parseFloat(row.get('PaidAmount')) || 0) : undefined,
+          paymentDate: row.get('PaymentDate') || '',
           createdAt: row.get('CreatedAt') || '',
         }))
         .filter((e: any) => e.id)
@@ -101,6 +105,14 @@ export async function POST(req: Request) {
     const paymentMethod = body.paymentMethod || 'Cash';
     const paymentStatus = staff ? (body.paymentStatus || 'Not Yet Paid') : 'Not Yet Paid';
     const amount = staff ? Math.max(0, parseFloat(String(body.amount || '0')) || 0) : 0;
+    const paidAmount = staff
+      ? (body.paidAmount !== undefined
+          ? Math.max(0, parseFloat(String(body.paidAmount)) || 0)
+          : paymentStatus === 'Full Paid'
+          ? amount
+          : 0)
+      : 0;
+    const paymentDate = body.paymentDate || (paidAmount > 0 ? (body.date || new Date().toISOString().split('T')[0]) : '');
     const createdAt = body.createdAt || new Date().toISOString();
     const cleanPhone = String(body.phone || '');
 
@@ -117,6 +129,8 @@ export async function POST(req: Request) {
         PaymentMethod: paymentMethod,
         PaymentStatus: paymentStatus,
         Amount: amount,
+        PaidAmount: paidAmount,
+        PaymentDate: paymentDate,
         CreatedAt: createdAt,
       })
     );
@@ -134,6 +148,8 @@ export async function POST(req: Request) {
       paymentMethod,
       paymentStatus,
       amount,
+      paidAmount,
+      paymentDate,
       createdAt,
     };
 
@@ -171,6 +187,8 @@ export async function PUT(req: Request) {
     if (body.paymentMethod !== undefined) rowToUpdate.set('PaymentMethod', body.paymentMethod);
     if (body.paymentStatus !== undefined) rowToUpdate.set('PaymentStatus', body.paymentStatus);
     if (body.amount !== undefined) rowToUpdate.set('Amount', Math.max(0, parseFloat(String(body.amount)) || 0));
+    if (body.paidAmount !== undefined) rowToUpdate.set('PaidAmount', Math.max(0, parseFloat(String(body.paidAmount)) || 0));
+    if (body.paymentDate !== undefined) rowToUpdate.set('PaymentDate', body.paymentDate);
 
     await withSheetRetry(() => rowToUpdate.save());
     invalidateSheetCache('Events');
