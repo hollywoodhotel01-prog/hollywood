@@ -13,6 +13,8 @@ import { useHotel } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { authFetch } from "@/lib/authFetch";
 import { getSaunaCollectedAmount, isActiveSaunaSession } from "@/lib/financeCalculations";
+import { extractIsoDate, formatReadableDate, getTodayIso } from "@/lib/dateFilters";
+import CashierDateCalendar from "@/components/CashierDateCalendar";
 import PrintableReportShell, {
   PrintableSection,
 } from "@/components/reports/PrintableReportShell";
@@ -203,8 +205,19 @@ function itemMatchesCategory(item: any, selectedCategory: string): boolean {
 export default function CashierDashboardPage() {
   const { lang } = useLanguage();
   const isRw = lang === "rw";
+  const todayIso = getTodayIso();
+
+  // Always default to TODAY (or ?date=YYYY-MM-DD when opened from Finance Hub)
+  const [selectedDate, setSelectedDate] = useState<string>(() => {
+    if (typeof window !== "undefined") {
+      const q = extractIsoDate(new URLSearchParams(window.location.search).get("date"));
+      if (q && q <= getTodayIso()) return q;
+    }
+    return getTodayIso();
+  });
+
   // upload state
-  const [report, setReport] = useState<any>(null);
+  const [uploadedOverride, setUploadedOverride] = useState<any>(null);
   const [isGeneratingReport, setIsGeneratingReport] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [sheetsSaved, setSheetsSaved] = useState<boolean | null>(null);
@@ -222,27 +235,90 @@ export default function CashierDashboardPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [expandedPastEntry, setExpandedPastEntry] = useState<string | null>(null);
+  const [saunaViewMode, setSaunaViewMode] = useState<"day" | "unpaid">("day");
 
   // hotel context for service payments (e.g. sauna) & offline history
-  const { saunaBookings, updateSaunaBooking, dailySalesHistory, firebaseUser, currentUser } = useHotel();
+  const {
+    saunaBookings,
+    updateSaunaBooking,
+    dailySalesHistory,
+    dayClosures,
+    refreshData,
+    firebaseUser,
+    currentUser,
+  } = useHotel();
   const [saunaUpdatingId, setSaunaUpdatingId] = useState<string | null>(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
+  const isTodayClosed = useMemo(
+    () => dayClosures.some((c) => extractIsoDate(c.date) === todayIso && c.status === "Closed"),
+    [dayClosures, todayIso]
+  );
+
   const handleMarkSaunaPaid = async (booking: any) => {
+    if (isTodayClosed) {
+      alert(
+        isRw
+          ? `Umunsi wa none (${todayIso}) wafunzwe n'umubaruramari. Fungura umunsi mbere yo kwakira ubwishyu bushya.`
+          : `Today (${todayIso}) is closed & locked by Night Audit. Reopen the day in Finance Hub before posting new cash.`
+      );
+      return;
+    }
     setSaunaUpdatingId(booking.id);
     try {
+      // Always stamp actual collection date (todayIso), never a past calendar date being browsed!
       await updateSaunaBooking(booking.id, {
         paymentStatus: "Full Paid",
+        paidAmount: booking.amount || 0,
+        paymentDate: todayIso,
       });
     } finally {
       setSaunaUpdatingId(null);
     }
   };
 
-  const saunaTotalCollected = saunaBookings
-    .reduce((s, b) => s + getSaunaCollectedAmount(b), 0);
-  const saunaPendingPaymentCount = saunaBookings
-    .filter(s => isActiveSaunaSession(s.status) && s.paymentStatus !== "Full Paid").length;
+  // Sauna sessions strictly for selectedDate (plus all-unpaid view option)
+  const daySaunaBookings = useMemo(
+    () =>
+      saunaBookings.filter(
+        (s) => extractIsoDate(s.date) === selectedDate
+      ),
+    [saunaBookings, selectedDate]
+  );
+
+  const allUnpaidSaunaBookings = useMemo(
+    () =>
+      saunaBookings.filter(
+        (s) => isActiveSaunaSession(s.status) && s.paymentStatus !== "Full Paid"
+      ),
+    [saunaBookings]
+  );
+
+  const visibleSaunaBookings = useMemo(() => {
+    const base = saunaViewMode === "day" ? daySaunaBookings : allUnpaidSaunaBookings;
+    return [...base].sort((a, b) => {
+      const aUnpaid = isActiveSaunaSession(a.status) && a.paymentStatus !== "Full Paid" ? 0 : 1;
+      const bUnpaid = isActiveSaunaSession(b.status) && b.paymentStatus !== "Full Paid" ? 0 : 1;
+      if (aUnpaid !== bUnpaid) return aUnpaid - bUnpaid;
+      return String(b.date || "").localeCompare(String(a.date || ""));
+    });
+  }, [saunaViewMode, daySaunaBookings, allUnpaidSaunaBookings]);
+
+  const saunaTotalCollectedForDay = useMemo(
+    () =>
+      saunaBookings
+        .filter((s) => extractIsoDate(s.paymentDate || s.date) === selectedDate)
+        .reduce((sum, b) => sum + getSaunaCollectedAmount(b), 0),
+    [saunaBookings, selectedDate]
+  );
+
+  const saunaPendingCountForDay = useMemo(
+    () =>
+      daySaunaBookings.filter(
+        (s) => isActiveSaunaSession(s.status) && s.paymentStatus !== "Full Paid"
+      ).length,
+    [daySaunaBookings]
+  );
 
   const safeJson = async (res: Response) => {
     try {
@@ -252,66 +328,16 @@ export default function CashierDashboardPage() {
     }
   };
 
-  // load history on mount & auto-select report for today/latest or from URL query
+  // load history on mount (keeping selectedDate on Today or ?date=...)
   useEffect(() => {
     async function load() {
       try {
-        const queryDate = typeof window !== "undefined"
-          ? new URLSearchParams(window.location.search).get("date")
-          : null;
-
         const res = await authFetch("/api/reports/history");
         const data = await safeJson(res);
         if (data.success) {
           const loadedEntries: DailyEntry[] = [...(data.entries || [])].reverse();
           setHistory(loadedEntries);
           setMonthlySummary(data.monthlySummary || []);
-
-          // Find targeted report
-          let activeReportToSet: any = null;
-
-          if (queryDate && loadedEntries.length > 0) {
-            const found = loadedEntries.find(e => e.date === queryDate || e.date.startsWith(queryDate));
-            if (found) {
-              activeReportToSet = {
-                hotelName: "Hollywood Hotel",
-                reportTitle: "Item Sales Report",
-                periodFrom: found.periodFrom,
-                periodTo: found.periodTo,
-                date: found.date,
-                grandTotalAmount: found.totalSales,
-                grandTotalQuantity: found.totalItemsSold,
-                groupSalesByAmount: found.groupSalesByAmount || [],
-                salesDetail: found.salesDetail || [],
-              };
-            }
-          }
-
-          if (!activeReportToSet) {
-            if (data.latestReport) {
-              activeReportToSet = data.latestReport;
-            } else if (loadedEntries.length > 0) {
-              const first = loadedEntries[0];
-              activeReportToSet = {
-                hotelName: "Hollywood Hotel",
-                reportTitle: "Item Sales Report",
-                periodFrom: first.periodFrom,
-                periodTo: first.periodTo,
-                date: first.date,
-                grandTotalAmount: first.totalSales,
-                grandTotalQuantity: first.totalItemsSold,
-                groupSalesByAmount: first.groupSalesByAmount || [],
-                salesDetail: first.salesDetail || [],
-              };
-            }
-          }
-
-          if (activeReportToSet) {
-            setReport(activeReportToSet);
-          } else {
-            // If no reports exist yet, open the upload box so user can upload
-            setShowUploadBox(true);
-          }
         } else {
           if (dailySalesHistory && dailySalesHistory.length > 0) {
             setHistory([...dailySalesHistory].reverse());
@@ -330,7 +356,65 @@ export default function CashierDashboardPage() {
       }
     }
     load();
-  }, [firebaseUser, refreshTrigger]);
+  }, [firebaseUser, refreshTrigger, dailySalesHistory]);
+
+  // Calendar indicator maps (POS revenue by date & Sauna count by date)
+  const posSalesByDate = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const entry of history) {
+      const iso = extractIsoDate(entry.date);
+      if (iso) map[iso] = (map[iso] || 0) + (entry.totalSales || 0);
+    }
+    if (uploadedOverride?.date) {
+      const iso = extractIsoDate(uploadedOverride.date);
+      if (iso && !map[iso]) map[iso] = uploadedOverride.grandTotalAmount || 0;
+    }
+    return map;
+  }, [history, uploadedOverride]);
+
+  const saunaCountByDate = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const s of saunaBookings) {
+      if (s.status === "Cancelled") continue;
+      const iso = extractIsoDate(s.date);
+      if (iso) map[iso] = (map[iso] || 0) + 1;
+    }
+    return map;
+  }, [saunaBookings]);
+
+  const latestPosDate = useMemo(() => {
+    for (const entry of history) {
+      const iso = extractIsoDate(entry.date);
+      if (iso) return iso;
+    }
+    return null;
+  }, [history]);
+
+  // Active report strictly matching selectedDate!
+  const report = useMemo(() => {
+    if (uploadedOverride && extractIsoDate(uploadedOverride.date) === selectedDate) {
+      return uploadedOverride;
+    }
+    const found = history.find((e) => extractIsoDate(e.date) === selectedDate);
+    if (!found) return null;
+    return {
+      hotelName: "Hollywood Hotel",
+      reportTitle: "Item Sales Report",
+      periodFrom: found.periodFrom,
+      periodTo: found.periodTo,
+      date: found.date,
+      grandTotalAmount: found.totalSales,
+      grandTotalQuantity: found.totalItemsSold,
+      groupSalesByAmount: found.groupSalesByAmount || [],
+      salesDetail: found.salesDetail || [],
+    };
+  }, [history, selectedDate, uploadedOverride]);
+
+  const handleSelectDate = (isoDate: string) => {
+    setSelectedDate(isoDate);
+    setSelectedCategory("all");
+    setSearchQuery("");
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -338,7 +422,6 @@ export default function CashierDashboardPage() {
 
     setIsGeneratingReport(true);
     setErrorMsg(null);
-    setReport(null);
     setSheetsSaved(null);
     setSheetsError(null);
 
@@ -350,10 +433,15 @@ export default function CashierDashboardPage() {
       const data = await safeJson(res);
 
       if (data.success && data.report) {
-        setReport(data.report);
+        const uploadedDate = extractIsoDate(data.report.date) || todayIso;
+        const normalizedReport = { ...data.report, date: uploadedDate };
+        setUploadedOverride(normalizedReport);
+        setSelectedDate(uploadedDate);
+        setSelectedCategory("all");
+        setSearchQuery("");
         setSheetsSaved(data.sheetsSaved ?? false);
         setSheetsError(data.sheetsError ?? null);
-        setShowUploadBox(false); // Hide upload box on success to showcase the report
+        setShowUploadBox(false);
 
         // refresh history after successful upload
         const hRes = await authFetch("/api/reports/history");
@@ -363,6 +451,8 @@ export default function CashierDashboardPage() {
           setHistory([...hData.entries].reverse());
           setMonthlySummary(hData.monthlySummary);
         }
+        // Sync global HotelContext so Finance Hub, Reports & Admin reflect the upload immediately
+        refreshData().catch(() => {});
       } else {
         setErrorMsg(data.error || "Couldn't read that file — make sure it's a SimbaPOS .xps export");
       }
@@ -374,22 +464,31 @@ export default function CashierDashboardPage() {
     }
   };
 
-  const handlePrint = () => window.print();
+  const [isPrinting, setIsPrinting] = useState(false);
+
+  useEffect(() => {
+    const onBeforePrint = () => setIsPrinting(true);
+    const onAfterPrint = () => setIsPrinting(false);
+    window.addEventListener("beforeprint", onBeforePrint);
+    window.addEventListener("afterprint", onAfterPrint);
+    return () => {
+      window.removeEventListener("beforeprint", onBeforePrint);
+      window.removeEventListener("afterprint", onAfterPrint);
+    };
+  }, []);
+
+  const handlePrint = () => {
+    setIsPrinting(true);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.print();
+      });
+    });
+  };
 
   const selectReportEntry = (entry: DailyEntry) => {
-    setReport({
-      hotelName: "Hollywood Hotel",
-      reportTitle: "Item Sales Report",
-      periodFrom: entry.periodFrom,
-      periodTo: entry.periodTo,
-      date: entry.date,
-      grandTotalAmount: entry.totalSales,
-      grandTotalQuantity: entry.totalItemsSold,
-      groupSalesByAmount: entry.groupSalesByAmount || [],
-      salesDetail: entry.salesDetail || [],
-    });
-    setSelectedCategory("all");
-    setSearchQuery("");
+    const iso = extractIsoDate(entry.date) || todayIso;
+    handleSelectDate(iso);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -476,6 +575,54 @@ export default function CashierDashboardPage() {
             <Upload size={16} />
             <span>{showUploadBox ? "Close Upload" : "Upload New XPS"}</span>
           </button>
+        </div>
+      </div>
+
+      {/* ── Always-Visible Today & Interactive Calendar Navigator ──── */}
+      <CashierDateCalendar
+        selectedDate={selectedDate}
+        onSelectDate={handleSelectDate}
+        posSalesByDate={posSalesByDate}
+        saunaCountByDate={saunaCountByDate}
+        latestPosDate={latestPosDate}
+        lang={lang}
+      />
+
+      {/* ── Combined Cashier Day Summary Strip ──────────────────────── */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 print:hidden">
+        <div className="bg-black text-white rounded-2xl p-4 sm:p-5 border-2 border-gold/60">
+          <p className="text-[11px] font-bold uppercase tracking-widest text-gold">
+            {isRw ? "Amafaranga Yose y'Umunsi" : "Total Cashier Day Collections"}
+          </p>
+          <p className="text-2xl sm:text-3xl font-black text-white mt-1 tabular-nums">
+            RWF {fmt((r?.grandTotalAmount || 0) + saunaTotalCollectedForDay)}
+          </p>
+          <p className="text-[11px] text-gray-400 mt-1">
+            {formatReadableDate(selectedDate, lang)}
+          </p>
+        </div>
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border-2 border-gray-100">
+          <p className="text-[11px] font-bold uppercase tracking-widest text-orange-600">
+            {isRw ? "Amafunguro & Bar (POS)" : "SimbaPOS Dining & Bar"}
+          </p>
+          <p className="text-2xl sm:text-3xl font-black text-black mt-1 tabular-nums">
+            RWF {fmt(r?.grandTotalAmount || 0)}
+          </p>
+          <p className="text-[11px] text-gray-500 mt-1">
+            {r ? `${r.grandTotalQuantity || 0} units sold` : (isRw ? "Nta raporo ya POS yinjijwe" : "No POS report uploaded for this day")}
+          </p>
+        </div>
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border-2 border-gray-100">
+          <p className="text-[11px] font-bold uppercase tracking-widest text-amber-600">
+            {isRw ? "Sauna & Spa Yishyuwe" : "Sauna & Spa Collected"}
+          </p>
+          <p className="text-2xl sm:text-3xl font-black text-black mt-1 tabular-nums">
+            RWF {fmt(saunaTotalCollectedForDay)}
+          </p>
+          <p className="text-[11px] text-gray-500 mt-1">
+            {daySaunaBookings.length} session(s) on {selectedDate}
+            {saunaPendingCountForDay > 0 ? ` · ${saunaPendingCountForDay} unpaid` : ""}
+          </p>
         </div>
       </div>
 
@@ -574,34 +721,6 @@ export default function CashierDashboardPage() {
           transition={{ duration: 0.4 }}
           className="space-y-6"
         >
-          {/* Quick Date Selector Bar */}
-          {history.length > 0 && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gray-50 border border-gray-200 p-3.5 sm:p-4 rounded-2xl print:hidden">
-              <div className="flex items-center gap-2">
-                <Calendar size={18} className="text-yellow-600 shrink-0" />
-                <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">
-                  {isRw ? "Hitamo itariki ushaka kureba:" : "Select report date:"}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
-                <select
-                  value={r.date || history[0]?.date}
-                  onChange={(e) => {
-                    const found = history.find(h => h.date === e.target.value);
-                    if (found) selectReportEntry(found);
-                  }}
-                  className="bg-white border border-gray-300 text-black font-black text-xs sm:text-sm py-2 px-3 rounded-xl focus:outline-none focus:border-yellow-400 cursor-pointer shadow-sm"
-                >
-                  {history.map((h, idx) => (
-                    <option key={h.date + idx} value={h.date}>
-                      {formatDate(h.date)} — RWF {fmt(h.totalSales)} ({h.totalItemsSold} items)
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          )}
-
           {/* 1. Summary banner */}
           <div className="bg-black rounded-3xl p-6 sm:p-8 text-white relative overflow-hidden shadow-xl">
             <div className="absolute top-0 right-0 w-72 h-72 bg-yellow-400/20 rounded-full blur-[90px] pointer-events-none" />
@@ -845,22 +964,49 @@ export default function CashierDashboardPage() {
         </motion.div>
       )}
 
-      {/* Empty State when no report has been selected or uploaded yet */}
+      {/* Empty State when no SimbaPOS report exists for selectedDate */}
       {!r && !isGeneratingReport && (
-        <div className="bg-white rounded-3xl border border-gray-100 p-12 text-center text-gray-400 shadow-sm">
-          <Calendar size={36} className="mx-auto text-gray-300 mb-3" />
-          <p className="text-xl font-bold text-black">
-            {isRw ? "Nta raporo iratoranywa." : "No report selected yet."}
+        <div className="bg-white rounded-3xl border-2 border-dashed border-gray-200 p-10 text-center shadow-xs">
+          <Calendar size={36} className="mx-auto text-yellow-500 mb-3" />
+          <p className="text-xl font-black text-black">
+            {selectedDate === todayIso
+              ? isRw
+                ? "Nta raporo ya SimbaPOS y'uyu munsi irinjizwa."
+                : "No SimbaPOS report uploaded for Today yet."
+              : isRw
+              ? `Nta raporo ya SimbaPOS yabonetse ku itariki ${selectedDate}.`
+              : `No SimbaPOS report recorded for ${formatReadableDate(selectedDate, lang)}.`}
           </p>
-          <p className="font-medium text-sm text-gray-500 mt-1 max-w-md mx-auto">
+          <p className="font-medium text-sm text-gray-500 mt-1.5 max-w-lg mx-auto">
             {isRw
-              ? 'Hitamo itariki mu mateka yo hasi cyangwa ukande kuri "Upload New XPS" hejuru kugira ngo ushyiremo raporo nshya.'
-              : 'Select a date from Past Entries below or click "Upload New XPS" above to upload a new SimbaPOS report.'}
+              ? "Shyiramo dosiye nshya ya SimbaPOS (.xps) cyangwa ukoreshe kalendari hejuru kugira ngo urebe ibyacurujwe mu minsi yashize."
+              : "Upload today's SimbaPOS .xps export below, or open the Calendar above to jump to any previous day with recorded sales."}
           </p>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => setShowUploadBox(true)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-yellow-400 hover:bg-yellow-500 text-black font-black text-xs sm:text-sm rounded-xl transition-colors cursor-pointer shadow-sm"
+            >
+              <Upload size={16} /> {isRw ? "Injiza Raporo ya .xps" : "Upload SimbaPOS .xps"}
+            </button>
+            {latestPosDate && latestPosDate !== selectedDate && (
+              <button
+                type="button"
+                onClick={() => handleSelectDate(latestPosDate)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-black hover:bg-gray-800 text-gold font-bold text-xs sm:text-sm rounded-xl transition-colors cursor-pointer shadow-sm"
+              >
+                <Eye size={16} />
+                {isRw
+                  ? `Reba raporo iheruka (${latestPosDate})`
+                  : `View Latest Report (${formatReadableDate(latestPosDate, lang)})`}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
-      {/* ── Sauna & Wellness Service Payments ────────────────────────── */}
+      {/* ── Sauna & Wellness Service Payments (Filtered to Selected Date) ── */}
       <div className="print:hidden space-y-4 pt-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -868,28 +1014,51 @@ export default function CashierDashboardPage() {
               <Flame size={20} />
             </div>
             <div>
-              <h2 className="text-xl sm:text-2xl font-black text-black">Sauna & Spa Payments</h2>
+              <h2 className="text-xl sm:text-2xl font-black text-black">
+                Sauna &amp; Spa Payments ({saunaViewMode === "day" ? selectedDate : "All Unpaid"})
+              </h2>
               <p className="text-xs sm:text-sm text-gray-500 font-medium">
                 {isRw ? "Kwemeza no gukurikirana ibyishyu bya serivisi za sauna" : "Confirm and track payments for sauna & spa services"}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex bg-gray-100 p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setSaunaViewMode("day")}
+                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  saunaViewMode === "day" ? "bg-black text-gold" : "text-gray-600 hover:text-black"
+                }`}
+              >
+                {selectedDate === todayIso ? (isRw ? "Uyu Munsi" : "Today") : selectedDate} ({daySaunaBookings.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSaunaViewMode("unpaid")}
+                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  saunaViewMode === "unpaid" ? "bg-black text-gold" : "text-gray-600 hover:text-black"
+                }`}
+              >
+                {isRw ? "Zitarishyurwa Zose" : "All Unpaid"} ({allUnpaidSaunaBookings.length})
+              </button>
+            </div>
             <span className="text-xs font-black bg-emerald-50 text-emerald-700 px-3 py-1.5 rounded-full border border-emerald-100">
-              Paid: RWF {saunaTotalCollected.toLocaleString()}
+              Paid ({selectedDate}): RWF {saunaTotalCollectedForDay.toLocaleString()}
             </span>
-            {saunaPendingPaymentCount > 0 && (
-              <span className="text-xs font-black bg-amber-50 text-amber-700 px-3 py-1.5 rounded-full border border-amber-100">
-                {saunaPendingPaymentCount} Unpaid
-              </span>
-            )}
           </div>
         </div>
 
         <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-sm overflow-hidden">
-          {saunaBookings.length === 0 ? (
+          {visibleSaunaBookings.length === 0 ? (
             <div className="p-8 text-center text-gray-400 font-medium text-sm">
-              {isRw ? "Nta makuru ya serivisi za sauna araboneka." : "No sauna service records available."}
+              {saunaViewMode === "day"
+                ? isRw
+                  ? `Nta serivisi za sauna zabaye ku itariki ${selectedDate}.`
+                  : `No sauna sessions recorded for ${selectedDate}.`
+                : isRw
+                ? "Nta serivisi za sauna zitarishyurwa."
+                : "All active sauna sessions are paid."}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -906,14 +1075,7 @@ export default function CashierDashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {[...saunaBookings]
-                    .sort((a, b) => {
-                      const aUnpaid = isActiveSaunaSession(a.status) && a.paymentStatus !== "Full Paid" ? 0 : 1;
-                      const bUnpaid = isActiveSaunaSession(b.status) && b.paymentStatus !== "Full Paid" ? 0 : 1;
-                      return aUnpaid - bUnpaid;
-                    })
-                    .slice(0, 15)
-                    .map((s, idx) => (
+                  {visibleSaunaBookings.map((s, idx) => (
                     <tr key={`${s.id || "sauna"}-${idx}`} className="hover:bg-amber-50/30 transition-colors">
                       <td className="px-5 py-3.5 font-medium text-gray-700 whitespace-nowrap text-xs">
                         {s.date} <span className="text-gray-400 block font-normal">{s.timeSlot}</span>
@@ -1005,7 +1167,7 @@ export default function CashierDashboardPage() {
           ) : (
             <div className="divide-y divide-gray-100">
               {history.map((entry, i) => {
-                const isSelected = report && (report.date === entry.date || (report.periodFrom === entry.periodFrom && report.grandTotalAmount === entry.totalSales));
+                const isSelected = extractIsoDate(entry.date) === selectedDate;
                 const isExpanded = expandedPastEntry === entry.date + i;
 
                 return (
@@ -1180,8 +1342,8 @@ export default function CashierDashboardPage() {
       </div>
     </div>
 
-    {/* ── Official Printed Cashier / POS Report (Hidden on Screen) ──── */}
-    {r && (
+    {/* ── Official Printed Cashier / POS Report (Lazy-Mounted only when printing) ──── */}
+    {isPrinting && r && (
       <PrintableReportShell
         title={r.reportTitle || "Cashier / POS Item Sales Report"}
         subtitle="SimbaPOS Daily Category & Item-Level Sales Breakdown"

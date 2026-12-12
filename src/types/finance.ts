@@ -98,7 +98,7 @@ export interface Receipt {
   payment_date: string; // YYYY-MM-DD HH:mm:ss
   currency?: CurrencyCode;
   payment_method: PaymentMethod;
-  transaction_reference: string; // e.g. TXN-8941203 or MOMO-558291
+  transaction_reference: string; // e.g. TXN-8941203 or MOMO-250257
   amount_received: number;
   vendor: VendorInfo;
   customer: CustomerInfo;

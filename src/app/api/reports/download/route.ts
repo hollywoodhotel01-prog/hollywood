@@ -100,10 +100,13 @@ export async function GET(req: Request) {
       }
     });
 
-    // Official Receipts (Paid Invoices)
+    // Official Receipts (Paid Invoices — exclude Advance Credit settlements to avoid cash double-counting)
     receiptRows.forEach((row: any) => {
       const payStatus = row.get('PaymentStatus') || row.get('payment_status') || 'PAID';
       if (payStatus === 'REFUNDED') return;
+      const method = String(row.get('PaymentMethod') || row.get('payment_method') || 'Cash');
+      const txnRef = String(row.get('TransactionRef') || row.get('transaction_reference') || '');
+      if (method === 'ADVANCE_CREDIT' || txnRef.startsWith('ADV-SETTLE-')) return;
       const payDate = extractIsoDate(row.get('PaymentDate') || row.get('payment_date')) || '';
       if (!matchesRange(payDate)) return;
       const amt = parseFloat(row.get('AmountReceived') || row.get('amount_received') || '0') || 0;
@@ -111,7 +114,6 @@ export async function GET(req: Request) {
         const recNum = row.get('ReceiptNumber') || row.get('receipt_number') || '';
         const invNum = row.get('InvoiceNumber') || row.get('invoice_reference_id') || '';
         const customer = row.get('CustomerName') || row.get('customer_name') || 'Client';
-        const method = row.get('PaymentMethod') || row.get('payment_method') || 'Cash';
         csv += csvRow([payDate, 'Cash Inflow', 'Invoice Receipt', method, recNum, `${customer} (${invNum})`, amt]);
       }
     });

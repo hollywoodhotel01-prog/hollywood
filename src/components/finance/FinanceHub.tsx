@@ -1,8 +1,7 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { motion } from "framer-motion";
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -48,6 +47,7 @@ import {
   ReceivableItem,
   USALI_EXPENSE_CATEGORIES,
   computeFinancialComparison,
+  computeFinancialSnapshot,
   diffDaysIso,
   generatePeriodAccountingCsv,
   normalizePaymentMethod,
@@ -100,6 +100,8 @@ function DeltaPill({
       </span>
     );
   }
+  const abs = Math.abs(pct);
+  const formatted = abs >= 999 ? "999%+" : `${abs.toFixed(1)}%`;
   return (
     <span
       className={`inline-flex items-center gap-0.5 text-[10px] font-black px-2 py-0.5 rounded-full ${
@@ -109,7 +111,7 @@ function DeltaPill({
       }`}
     >
       {isUp ? <ArrowUpRight size={11} /> : <ArrowDownRight size={11} />}
-      {Math.abs(pct).toFixed(1)}%
+      {formatted}
     </span>
   );
 }
@@ -152,20 +154,16 @@ function StreamBar({
         </div>
       </div>
       <div className="h-3 bg-gray-100 rounded-full overflow-hidden">
-        <motion.div
-          initial={{ width: 0 }}
-          animate={{ width: `${cashPct}%` }}
-          transition={{ duration: 0.7, ease: "easeOut" }}
-          className={`h-full rounded-full ${color}`}
+        <div
+          style={{ width: `${cashPct}%` }}
+          className={`h-full rounded-full transition-[width] duration-300 ease-out ${color}`}
         />
       </div>
       {earnedPct !== null && earnedValue !== cashValue && (
         <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
-          <motion.div
-            initial={{ width: 0 }}
-            animate={{ width: `${earnedPct}%` }}
-            transition={{ duration: 0.7, ease: "easeOut", delay: 0.1 }}
-            className="h-full rounded-full bg-black/50"
+          <div
+            style={{ width: `${earnedPct}%` }}
+            className="h-full rounded-full bg-black/50 transition-[width] duration-300 ease-out"
           />
         </div>
       )}
@@ -210,6 +208,30 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
   const [period, setPeriod] = useState<ReportPeriod>("today");
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIso());
   const [activeTab, setActiveTab] = useState<FinanceHubTab>(initialTab);
+  const [showAlerts, setShowAlerts] = useState(false);
+  const [ledgerVisibleCount, setLedgerVisibleCount] = useState(25);
+  const [isPrinting, setIsPrinting] = useState(false);
+
+  // Lazy-mount FinancePrintReport only when actually printing (saves 300+ hidden DOM nodes on mobile)
+  useEffect(() => {
+    const onBeforePrint = () => setIsPrinting(true);
+    const onAfterPrint = () => setIsPrinting(false);
+    window.addEventListener("beforeprint", onBeforePrint);
+    window.addEventListener("afterprint", onAfterPrint);
+    return () => {
+      window.removeEventListener("beforeprint", onBeforePrint);
+      window.removeEventListener("afterprint", onAfterPrint);
+    };
+  }, []);
+
+  const handlePrintStatement = () => {
+    setIsPrinting(true);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.print();
+      });
+    });
+  };
 
   // ── Unified Accounting Engine Computation ──────────────────────────────
   const comparison = useMemo(
@@ -253,17 +275,47 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
   const snapshot = comparison.current;
   const { cash, accrual, kpis, advances, receivables, tax, ledger, auditAlerts, range } = snapshot;
 
-  // Check Day Close status for selectedDate (used when period === "today" or recording entries on selectedDate)
+  // Pure collected revenues (from shared accountingEngine — matches Reports & Admin Overview 100%)
+  const collectedRevenues = cash.collectedRevenues;
+  const prevCash = comparison.previous.cash;
+  const prevCollectedRevenues = prevCash.collectedRevenues;
+  const collectedRevenuesPctChange =
+    prevCollectedRevenues === 0
+      ? null
+      : Math.round(((collectedRevenues - prevCollectedRevenues) / Math.abs(prevCollectedRevenues)) * 1000) / 10;
+
+  const collectedNetProfit = cash.collectedNetProfit;
+  const prevCollectedNetProfit = prevCash.collectedNetProfit;
+  const collectedNetProfitPctChange =
+    prevCollectedNetProfit === 0
+      ? null
+      : Math.round(((collectedNetProfit - prevCollectedNetProfit) / Math.abs(prevCollectedNetProfit)) * 1000) / 10;
+  const collectedMarginPct =
+    collectedRevenues > 0 ? Math.round((collectedNetProfit / collectedRevenues) * 1000) / 10 : 0;
+
+  // Precompute closed dates Set (O(1) lookup instead of scanning dayClosures inside every table row)
+  const closedDateSet = useMemo(
+    () =>
+      new Set(
+        dayClosures
+          .filter((c) => c.status === "Closed")
+          .map((c) => extractIsoDate(c.date))
+          .filter((d): d is string => Boolean(d))
+      ),
+    [dayClosures]
+  );
+
+  // Check Day Close status for selectedDate
   const activeClosure = useMemo(
     () => dayClosures.find((c) => extractIsoDate(c.date) === selectedDate) || null,
     [dayClosures, selectedDate]
   );
   const isSelectedDateLocked = activeClosure?.status === "Closed";
 
-  // Snapshot strictly for selectedDate (for Night Audit / Day Close panel)
+  // Snapshot strictly for selectedDate — computed ONLY when Reconciliation tab is open!
   const selectedDaySnapshot = useMemo(() => {
-    if (period === "today") return snapshot;
-    return computeFinancialComparison(
+    if (period === "today" || activeTab !== "reconciliation") return snapshot;
+    return computeFinancialSnapshot(
       {
         bookings,
         conferenceBookings,
@@ -280,9 +332,10 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
       "today",
       selectedDate,
       lang
-    ).current;
+    );
   }, [
     period,
+    activeTab,
     snapshot,
     bookings,
     conferenceBookings,
@@ -689,8 +742,9 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
     setVerifyPartialAmount("");
   };
 
-  // Filtered Ledger rows
+  // Filtered Ledger rows (computed only when Ledger tab is active to save mobile CPU)
   const filteredLedgerRows = useMemo(() => {
+    if (activeTab !== "ledger") return [];
     const q = ledgerSearch.trim().toLowerCase();
     const combined = [
       ...ledger.inflowEntries.map((r) => ({
@@ -748,7 +802,7 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
         );
       })
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [ledger, ledgerSearch, ledgerStreamFilter]);
+  }, [activeTab, ledger, ledgerSearch, ledgerStreamFilter]);
 
   // Filtered Receivables
   const filteredReceivables = useMemo(() => {
@@ -799,17 +853,13 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
     });
   }, [customerAdvances, advanceFilter, range.start, range.end]);
 
-  // Max bar reference for Overview chart
+  // Max bar reference for Overview collected revenue chart
   const maxStreamValue = Math.max(
     cash.roomCash,
-    accrual.roomsEarned,
     cash.diningPosCash,
     cash.saunaCash,
-    accrual.saunaEarned,
     cash.conferenceCash,
-    accrual.conferenceEarned,
     cash.invoiceReceiptsCash,
-    cash.directAdvancesCash,
     cash.otherRevenueCash,
     1
   );
@@ -832,117 +882,132 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
     badge?: string;
     badgeTone?: "gold" | "red" | "green";
   }> = [
-    { key: "overview", label: isRw ? "Incamake" : "Executive Overview", icon: PieChart },
+    { key: "overview", label: isRw ? "Incamake" : "Overview", icon: PieChart },
     {
       key: "reconciliation",
-      label: isRw ? "Ibarura & Gufunga Umunsi" : "Cash Reconciliation & Day Close",
+      label: isRw ? "Ibarura" : "Reconcile",
       icon: isSelectedDateLocked ? Lock : ShieldCheck,
-      badge: isSelectedDateLocked ? (isRw ? "Yafunzwe" : "Closed") : undefined,
+      badge: isSelectedDateLocked ? (isRw ? "Locked" : "Closed") : undefined,
       badgeTone: "green",
     },
-    { key: "ledger", label: isRw ? "Ibyasohotse & Igitabo" : "Daily Ledger & Expenses", icon: FileSpreadsheet },
+    { key: "ledger", label: isRw ? "Igitabo" : "Ledger", icon: FileSpreadsheet },
     {
       key: "receivables",
-      label: isRw ? "Imyenda (AR)" : "Receivables (AR Aging)",
+      label: isRw ? "Imyenda" : "Receivables",
       icon: ReceiptIcon,
       badge: receivables.items.length > 0 ? String(receivables.items.length) : undefined,
       badgeTone: receivables.overdueReceivables > 0 ? "red" : "gold",
     },
     {
       key: "advances",
-      label: isRw ? "Avanse z'Abakiriya" : "Customer Advances",
+      label: isRw ? "Avanse" : "Advances",
       icon: Wallet,
-      badge: advances.activeDirectCount + advances.activeBookingAdvanceCount > 0
-        ? String(advances.activeDirectCount + advances.activeBookingAdvanceCount)
-        : undefined,
+      badge:
+        advances.activeDirectCount > 0
+          ? String(advances.activeDirectCount)
+          : undefined,
       badgeTone: "gold",
     },
-    { key: "pnl", label: isRw ? "P&L & Umusoro (VAT 18%)" : "P&L & RRA Tax (VAT 18%)", icon: Landmark },
+    { key: "pnl", label: isRw ? "P&L & VAT" : "P&L & Tax", icon: Landmark },
   ];
+
+  const criticalAlertCount = auditAlerts.filter((a) => a.severity === "critical").length;
 
   return (
     <>
-      <div className="max-w-7xl mx-auto space-y-6 print:hidden">
-        {/* ── Executive Header ───────────────────────────────────────── */}
-        <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5 mb-1.5">
-              <span className="px-2.5 py-1 rounded-lg bg-black text-gold text-[10px] font-black uppercase tracking-widest">
-                USALI Hotel Accounting
-              </span>
+      <div className="max-w-7xl mx-auto space-y-5 print:hidden">
+        {/* ── Clean Compact Header ───────────────────────────────────── */}
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 pb-4 border-b border-gray-100">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl sm:text-3xl font-heading font-black text-black tracking-tight">
+                {d.hubTitle || (isRw ? "Imari n'Ibaruramari" : "Finance & Accounting")}
+              </h1>
               {isSelectedDateLocked ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-[11px] font-bold">
-                  <Lock size={12} /> {selectedDate} {isRw ? "Yafunzwe" : "Day Closed & Locked"}
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold">
+                  <Lock size={11} /> {isRw ? "Yafunzwe" : "Day Closed"}
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold">
-                  <Unlock size={12} /> {selectedDate} {isRw ? "Irafunguye" : "Open Business Day"}
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-600 text-[11px] font-bold">
+                  <Unlock size={11} /> {isRw ? "Irafunguye" : "Open Day"}
                 </span>
               )}
+              {auditAlerts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAlerts((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black transition-colors cursor-pointer border ${
+                    criticalAlertCount > 0
+                      ? "bg-red-50 border-red-200 text-red-700 hover:bg-red-100"
+                      : "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100"
+                  }`}
+                >
+                  {criticalAlertCount > 0 ? <ShieldAlert size={12} /> : <AlertTriangle size={12} />}
+                  <span>
+                    {auditAlerts.length} {auditAlerts.length === 1 ? "Alert" : "Alerts"}
+                  </span>
+                </button>
+              )}
             </div>
-            <h1 className="text-3xl sm:text-4xl font-heading font-black text-black">
-              {d.hubTitle || (isRw ? "Ikigo cy'Imari n'Ibaruramari" : "Finance & Accounting Hub")}
-            </h1>
-            <p className="text-gray-600 font-medium text-sm sm:text-base mt-1">
-              {d.hubSubtitle ||
-                (isRw
-                  ? "Ugenzure cash yinjiye, inyungu nyakuri (USALI), ibyasohotse, imyenda, avanse, n'umusoro wa RRA (VAT 18%)."
-                  : "Unified hotel cash reconciliation, USALI earned revenue, expenses, AR aging, unearned deposits & RRA VAT.")}
-            </p>
-            <div className="mt-2.5 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-xs">
-              <CalendarDays size={13} className="text-amber-600" />
-              <span className="font-bold text-amber-900">{range.label}</span>
-              <span className="text-amber-700/80 font-medium">
-                ({range.shortRange} · {range.daysInPeriod} {range.daysInPeriod === 1 ? "day" : "days"})
+            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-gray-700">
+                <CalendarDays size={13} className="text-gold" />
+                {range.label}
               </span>
+              <span className="text-gray-300">·</span>
+              <span>{range.shortRange}</span>
             </div>
           </div>
 
-          <div className="flex flex-col items-start xl:items-end gap-2.5 w-full xl:w-auto">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2.5 w-full lg:w-auto lg:justify-end">
             <ReportDateFilterBar
               period={period}
               onPeriodChange={setPeriod}
               selectedDate={selectedDate}
               onDateChange={setSelectedDate}
               lang={lang}
+              compact
               align="right"
             />
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setShowAddAdvanceModal(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs transition-colors cursor-pointer shadow-xs"
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-black hover:bg-gold hover:text-black text-white rounded-xl font-bold text-xs transition-colors cursor-pointer"
+                title="Receive Customer Advance"
               >
-                <Wallet size={15} /> {isRw ? "+ Avanse" : "+ Customer Advance"}
+                <Wallet size={14} /> {isRw ? "+ Avanse" : "+ Advance"}
               </button>
               <button
                 type="button"
                 onClick={handleExportCsv}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs transition-colors cursor-pointer shadow-xs"
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-gray-50 border border-gray-200 text-gray-800 rounded-xl font-bold text-xs transition-colors cursor-pointer"
+                title="Export Excel CSV"
               >
-                <Download size={15} /> {isRw ? "Sohora Excel (CSV)" : "Export Excel CSV"}
+                <Download size={14} /> CSV
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-black hover:bg-gold hover:text-black text-white rounded-xl font-bold text-xs transition-colors cursor-pointer shadow-xs"
+                onClick={handlePrintStatement}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-gray-50 border border-gray-200 text-gray-800 rounded-xl font-bold text-xs transition-colors cursor-pointer"
+                title="Print Financial Statement"
               >
-                <Printer size={15} /> {isRw ? "Sohora Raporo" : "Print Statement"}
+                <Printer size={14} /> {isRw ? "Sohora" : "Print"}
               </button>
             </div>
           </div>
         </div>
 
-        {/* ── Audit & Control Alerts Banner ──────────────────────────── */}
-        {auditAlerts.length > 0 && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {/* ── Collapsible Audit Alerts Drawer (Hidden by default to keep workspace clean) ── */}
+        {showAlerts && auditAlerts.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 bg-gray-50/70 p-3 rounded-2xl border border-gray-200">
             {auditAlerts.map((alert) => {
               const styles =
                 alert.severity === "critical"
-                  ? "bg-red-50 border-red-200 text-red-900"
+                  ? "bg-white border-red-200 text-red-900"
                   : alert.severity === "warning"
-                  ? "bg-amber-50 border-amber-200 text-amber-900"
-                  : "bg-blue-50 border-blue-200 text-blue-900";
+                  ? "bg-white border-amber-200 text-amber-900"
+                  : "bg-white border-blue-200 text-blue-900";
               const Icon =
                 alert.severity === "critical"
                   ? ShieldAlert
@@ -952,19 +1017,22 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
               return (
                 <div
                   key={alert.id}
-                  className={`p-3.5 rounded-2xl border flex items-start justify-between gap-3 ${styles}`}
+                  className={`p-3 rounded-xl border flex items-start justify-between gap-3 ${styles}`}
                 >
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <Icon size={17} className="shrink-0 mt-0.5" />
+                  <div className="flex items-start gap-2 min-w-0">
+                    <Icon size={15} className="shrink-0 mt-0.5" />
                     <div className="min-w-0">
                       <p className="text-xs font-black">{alert.title}</p>
-                      <p className="text-[11px] opacity-85 mt-0.5">{alert.detail}</p>
+                      <p className="text-[11px] opacity-80 mt-0.5">{alert.detail}</p>
                     </div>
                   </div>
                   {alert.actionTab && (
                     <button
                       type="button"
-                      onClick={() => setActiveTab(alert.actionTab!)}
+                      onClick={() => {
+                        setActiveTab(alert.actionTab!);
+                        setShowAlerts(false);
+                      }}
                       className="shrink-0 text-[11px] font-black underline hover:opacity-75 cursor-pointer"
                     >
                       {isRw ? "Reba" : "Review →"}
@@ -976,227 +1044,142 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
           </div>
         )}
 
-        {/* ── Top 4 Executive Financial Cards ────────────────────────── */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          {/* 1. Net Cash Inflow */}
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="bg-black text-white p-5 rounded-3xl border-2 border-gold/60 shadow-sm flex flex-col justify-between"
-          >
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="text-[11px] text-gold font-bold uppercase tracking-widest">
-                {isRw ? "Amafaranga Yinjiye (Cash)" : "Net Cash Inflow"}
-              </span>
-              <DeltaPill pct={comparison.deltas.netCashInflow.pctChange} />
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-black text-white tabular-nums">
-              RWF {cash.netCashInflow.toLocaleString()}
-            </h2>
-            <p className="text-[11px] text-gray-400 mt-2 font-medium">
-              Cash: <strong className="text-white">{cash.byPaymentMethod["Cash"].inflow.toLocaleString()}</strong> · MoMo:{" "}
-              <strong className="text-white">{cash.byPaymentMethod["Mobile Money"].inflow.toLocaleString()}</strong>
-              {cash.refundsOutflow > 0 && (
-                <span className="text-red-300 block">
-                  Refunds deducted: -RWF {cash.refundsOutflow.toLocaleString()}
-                </span>
-              )}
-            </p>
-          </motion.div>
-
-          {/* 2. Earned Operational Revenue (Accrual / USALI) */}
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.05 }}
-            className="bg-white p-5 rounded-3xl border-2 border-gray-100 shadow-sm flex flex-col justify-between"
-          >
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="text-[11px] text-indigo-700 font-bold uppercase tracking-widest">
-                {isRw ? "Inyungu Nyakuri (USALI)" : "Earned Revenue (USALI)"}
-              </span>
-              <DeltaPill pct={comparison.deltas.totalEarnedRevenue.pctChange} />
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-black text-black tabular-nums">
-              RWF {accrual.totalEarnedRevenue.toLocaleString()}
-            </h2>
-            <p className="text-[11px] text-gray-500 mt-2 font-medium">
-              Rooms: <strong className="text-black">{accrual.roomsEarned.toLocaleString()}</strong> · POS:{" "}
-              <strong className="text-black">{accrual.diningEarned.toLocaleString()}</strong> · Collection:{" "}
-              <strong className="text-indigo-700">{kpis.collectionRatioPct}%</strong>
-            </p>
-          </motion.div>
-
-          {/* 3. Operating Expenses */}
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
-            className="bg-white p-5 rounded-3xl border-2 border-gray-100 shadow-sm flex flex-col justify-between"
-          >
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="text-[11px] text-red-600 font-bold uppercase tracking-widest">
-                {isRw ? "Ibyasohotse Byose" : "Operating Expenses"}
-              </span>
-              <DeltaPill pct={comparison.deltas.totalExpenses.pctChange} invertGood />
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-black text-red-600 tabular-nums">
-              -RWF {cash.totalExpenses.toLocaleString()}
-            </h2>
-            <p className="text-[11px] text-gray-500 mt-2 font-medium">
-              {ledger.expenseEntries.length} voucher(s) · Expense Ratio:{" "}
-              <strong className="text-black">{kpis.expenseRatioPct}%</strong>
-            </p>
-          </motion.div>
-
-          {/* 4. Net Cash Flow & GOP */}
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.15 }}
-            className="bg-gold p-5 rounded-3xl border-2 border-gold shadow-[0_10px_30px_rgba(251,191,36,0.22)] flex flex-col justify-between"
-          >
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="text-[11px] text-black/80 font-black uppercase tracking-widest">
-                {isRw ? "Cash Isigara / GOP" : "Net Cash Flow & GOP"}
-              </span>
-              <DeltaPill pct={comparison.deltas.netCashFlow.pctChange} />
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-black text-black tabular-nums">
-              RWF {cash.netCashFlow.toLocaleString()}
-            </h2>
-            <p className="text-[11px] text-black/80 mt-2 font-bold">
-              GOP (Accrual): RWF {accrual.gop.toLocaleString()} ({accrual.gopMarginPct}% margin)
-            </p>
-          </motion.div>
-        </div>
-
-        {/* ── USALI Hospitality KPI Strip ────────────────────────────── */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          <div className="bg-gray-50 border border-gray-200/80 rounded-2xl p-3.5">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Occupancy</p>
-            <p className="text-xl font-black text-black mt-0.5 tabular-nums">{kpis.occupancyPct}%</p>
-            <p className="text-[10px] text-gray-500 mt-0.5">
-              {kpis.soldRoomNights}/{kpis.availableRoomNights} room-nights
-            </p>
+        {/* ── Single-Row Navigation Tabs + Contextual Ribbon ─────────── */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-gray-200 pb-2.5">
+          <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+            {tabs.map((t) => {
+              const Icon = t.icon;
+              const active = activeTab === t.key;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setActiveTab(t.key)}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    active
+                      ? "bg-black text-gold shadow-xs"
+                      : "text-gray-600 hover:bg-gray-100 hover:text-black"
+                  }`}
+                >
+                  <Icon size={14} />
+                  <span>{t.label}</span>
+                  {t.badge && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                        t.badgeTone === "red"
+                          ? "bg-red-500 text-white"
+                          : t.badgeTone === "green"
+                          ? "bg-emerald-500 text-white"
+                          : active
+                          ? "bg-gold text-black"
+                          : "bg-gray-200 text-gray-800"
+                      }`}
+                    >
+                      {t.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
-          <div className="bg-gray-50 border border-gray-200/80 rounded-2xl p-3.5">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500">ADR (Avg Rate)</p>
-            <p className="text-xl font-black text-black mt-0.5 tabular-nums">
-              RWF {kpis.adr.toLocaleString()}
-            </p>
-            <p className="text-[10px] text-gray-500 mt-0.5">Per sold room-night</p>
-          </div>
-
-          <div className="bg-gray-50 border border-gray-200/80 rounded-2xl p-3.5">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500">RevPAR</p>
-            <p className="text-xl font-black text-black mt-0.5 tabular-nums">
-              RWF {kpis.revPar.toLocaleString()}
-            </p>
-            <p className="text-[10px] text-gray-500 mt-0.5">
-              TRevPAR: RWF {kpis.tRevPar.toLocaleString()}
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("advances")}
-            className="text-left bg-amber-50/70 hover:bg-amber-50 border border-amber-200 rounded-2xl p-3.5 transition-colors cursor-pointer"
-          >
-            <p className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
-              Unearned Advances
-            </p>
-            <p className="text-xl font-black text-amber-700 mt-0.5 tabular-nums">
-              RWF {advances.totalUnearnedLiability.toLocaleString()}
-            </p>
-            <p className="text-[10px] text-amber-700/80 mt-0.5">Customer deposit liability</p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("receivables")}
-            className="text-left bg-red-50/60 hover:bg-red-50 border border-red-200 rounded-2xl p-3.5 transition-colors cursor-pointer"
-          >
-            <p className="text-[10px] font-bold uppercase tracking-wider text-red-700">
-              Receivables (AR)
-            </p>
-            <p className="text-xl font-black text-red-600 mt-0.5 tabular-nums">
-              RWF {receivables.totalReceivables.toLocaleString()}
-            </p>
-            <p className="text-[10px] text-red-600/80 mt-0.5">
-              Overdue: RWF {receivables.overdueReceivables.toLocaleString()}
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("pnl")}
-            className="text-left bg-emerald-50/70 hover:bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 transition-colors cursor-pointer"
-          >
-            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-800">
-              Est. RRA VAT (18%)
-            </p>
-            <p className="text-xl font-black text-emerald-700 mt-0.5 tabular-nums">
-              RWF {tax.totalEstimatedOutputVat.toLocaleString()}
-            </p>
-            <p className="text-[10px] text-emerald-700/80 mt-0.5">Output VAT for period</p>
-          </button>
-        </div>
-
-        {/* ── Navigation Tabs ────────────────────────────────────────── */}
-        <div className="flex flex-wrap gap-1.5 border-b-2 border-gray-100 pb-3">
-          {tabs.map((t) => {
-            const Icon = t.icon;
-            const active = activeTab === t.key;
-            return (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => setActiveTab(t.key)}
-                className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer ${
-                  active
-                    ? "bg-black text-gold shadow-sm"
-                    : "bg-gray-50 text-gray-600 hover:bg-gray-100 hover:text-black"
-                }`}
-              >
-                <Icon size={15} />
-                <span>{t.label}</span>
-                {t.badge && (
-                  <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
-                      t.badgeTone === "red"
-                        ? "bg-red-500 text-white"
-                        : t.badgeTone === "green"
-                        ? "bg-emerald-500 text-white"
-                        : active
-                        ? "bg-gold text-black"
-                        : "bg-amber-100 text-amber-900"
-                    }`}
-                  >
-                    {t.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+          {/* Slim 1-line summary when on secondary tabs (visible on mobile & desktop!) */}
+          {activeTab !== "overview" && (
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-[11px] sm:text-xs tabular-nums bg-gray-50 border border-gray-200/80 rounded-xl px-3 py-1.5 shrink-0">
+              <span className="text-gray-500">
+                {isRw ? "Inyungu" : "Revenues"}: <strong className="text-black">RWF {collectedRevenues.toLocaleString()}</strong>
+              </span>
+              <span className="text-gray-300">|</span>
+              <span className="text-gray-500">
+                {isRw ? "Ibyasohotse" : "Expenses"}: <strong className="text-red-600">RWF {cash.totalExpenses.toLocaleString()}</strong>
+              </span>
+              <span className="text-gray-300">|</span>
+              <span className="text-gray-500">
+                {isRw ? "Inyungu Isigara" : "Net Profit"}: <strong className={collectedNetProfit >= 0 ? "text-emerald-700" : "text-red-600"}>RWF {collectedNetProfit.toLocaleString()}</strong>
+              </span>
+            </div>
+          )}
         </div>
 
         {/* ═══════════════════════════════════════════════════════════════ */}
         {/* TAB 1: EXECUTIVE OVERVIEW & REVENUE MIX                         */}
         {/* ═══════════════════════════════════════════════════════════════ */}
         {activeTab === "overview" && (
-          <div className="space-y-6">
+          <div className="space-y-5">
+            {/* Clean 3-Card Deck: Revenues (Collected), Expenses, Net Profit */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* 1. Revenues (Collected Money Only — Includes Bookings, No Advances) */}
+              <div className="bg-black text-white p-5 rounded-2xl border border-black shadow-sm flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="text-[11px] text-gold font-bold uppercase tracking-wider">
+                    {isRw ? "Amafaranga Yinjiye (Revenues)" : "Revenues"}
+                  </span>
+                  <DeltaPill pct={collectedRevenuesPctChange} />
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-black text-white tabular-nums">
+                  RWF {collectedRevenues.toLocaleString()}
+                </h2>
+                <p className="text-[11px] text-gray-400 mt-2">
+                  Bookings <strong className="text-white">{cash.roomCash.toLocaleString()}</strong> · POS{" "}
+                  <strong className="text-white">{cash.diningPosCash.toLocaleString()}</strong>
+                  {cash.saunaCash + cash.conferenceCash + cash.invoiceReceiptsCash + cash.otherRevenueCash > 0 && (
+                    <>
+                      {" "}· Other{" "}
+                      <strong className="text-white">
+                        {(cash.saunaCash + cash.conferenceCash + cash.invoiceReceiptsCash + cash.otherRevenueCash).toLocaleString()}
+                      </strong>
+                    </>
+                  )}
+                </p>
+              </div>
+
+              {/* 2. Expenses */}
+              <div className="bg-white p-5 rounded-2xl border border-gray-200 flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="text-[11px] text-gray-500 font-bold uppercase tracking-wider">
+                    {isRw ? "Ibyasohotse (Expenses)" : "Expenses"}
+                  </span>
+                  <DeltaPill pct={comparison.deltas.totalExpenses.pctChange} invertGood />
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-black text-red-600 tabular-nums">
+                  -RWF {cash.totalExpenses.toLocaleString()}
+                </h2>
+                <p className="text-[11px] text-gray-500 mt-2">
+                  {ledger.expenseEntries.length} expense voucher{ledger.expenseEntries.length === 1 ? "" : "s"}
+                </p>
+              </div>
+
+              {/* 3. Net Profit */}
+              <div className="bg-white p-5 rounded-2xl border-2 border-gold/80 flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="text-[11px] text-amber-800 font-bold uppercase tracking-wider">
+                    {isRw ? "Inyungu Isigara (Net Profit)" : "Net Profit"}
+                  </span>
+                  <DeltaPill pct={collectedNetProfitPctChange} />
+                </div>
+                <h2
+                  className={`text-2xl sm:text-3xl font-black tabular-nums ${
+                    collectedNetProfit >= 0 ? "text-black" : "text-red-600"
+                  }`}
+                >
+                  RWF {collectedNetProfit.toLocaleString()}
+                </h2>
+                <p className="text-[11px] text-gray-600 mt-2 font-medium">
+                  {collectedMarginPct}% profit margin (Revenues minus Expenses)
+                </p>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Departmental Cash vs Earned Revenue Mix */}
-              <div className="lg:col-span-2 bg-white rounded-3xl border-2 border-gray-100 p-6 sm:p-8 shadow-xs">
+              {/* Collected Revenue Breakdown */}
+              <div className="lg:col-span-2 bg-white rounded-3xl border-2 border-gray-100 p-5 sm:p-8 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
                   <div>
                     <h2 className="text-xl font-black text-black">
-                      {isRw ? "Inkomoko y'Amafaranga (Cash vs Inyungu)" : "Departmental Revenue & Cash Streams"}
+                      {isRw ? "Inkomoko y'Amafaranga Yinjiye" : "Collected Revenue Breakdown"}
                     </h2>
                     <p className="text-xs text-gray-500 mt-0.5">
-                      Colored bar = Cash collected · Thin dark bar = USALI Earned operational revenue
+                      Actual money collected by department (excludes unearned customer advances)
                     </p>
                   </div>
                   <Link
@@ -1209,10 +1192,9 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
 
                 <div className="space-y-5">
                   <StreamBar
-                    label="Rooms & Accommodation"
+                    label="Room Bookings"
                     subtext={`${ledger.bookingRows.length} paid booking(s)`}
                     cashValue={cash.roomCash}
-                    earnedValue={accrual.roomsEarned}
                     maxVal={maxStreamValue}
                     color="bg-gold"
                   />
@@ -1220,7 +1202,6 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                     label="Dining & Bar (SimbaPOS)"
                     subtext={`${ledger.posRows.length} POS report(s)`}
                     cashValue={cash.diningPosCash}
-                    earnedValue={accrual.diningEarned}
                     maxVal={maxStreamValue}
                     color="bg-orange-500"
                   />
@@ -1228,7 +1209,6 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                     label="Sauna & Wellness"
                     subtext={`${ledger.saunaRows.length} session(s)`}
                     cashValue={cash.saunaCash}
-                    earnedValue={accrual.saunaEarned}
                     maxVal={maxStreamValue}
                     color="bg-amber-500"
                   />
@@ -1236,7 +1216,6 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                     label="Conference & Events"
                     subtext={`${ledger.conferenceRows.length} event(s)`}
                     cashValue={cash.conferenceCash}
-                    earnedValue={accrual.conferenceEarned}
                     maxVal={maxStreamValue}
                     color="bg-purple-500"
                   />
@@ -1244,7 +1223,6 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                     label="Official Invoices & Receipts"
                     subtext={`${ledger.receiptRows.length} receipt(s)`}
                     cashValue={cash.invoiceReceiptsCash}
-                    earnedValue={accrual.nonBookingInvoicesEarned}
                     maxVal={maxStreamValue}
                     color="bg-teal-500"
                   />
@@ -1252,19 +1230,9 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                     label="Other Operating Revenue"
                     subtext={`${ledger.otherRevenueRows.length} entry(ies)`}
                     cashValue={cash.otherRevenueCash}
-                    earnedValue={accrual.otherEarned}
                     maxVal={maxStreamValue}
                     color="bg-emerald-500"
                   />
-                  {cash.directAdvancesCash > 0 && (
-                    <StreamBar
-                      label="Customer Advance Deposits (Unearned Cash)"
-                      subtext={`${ledger.advanceRows.length} deposit(s) · Liability`}
-                      cashValue={cash.directAdvancesCash}
-                      maxVal={maxStreamValue}
-                      color="bg-indigo-500"
-                    />
-                  )}
                 </div>
               </div>
 
@@ -1540,7 +1508,69 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
               </div>
 
               <form onSubmit={handleCloseDay} className="space-y-5">
-                <div className="overflow-x-auto">
+                {/* Mobile Stacked Channel Inputs */}
+                <div className="block md:hidden space-y-3 tabular-nums">
+                  {[
+                    { label: "Cash Drawer (Net)", expected: dayPm["Cash"].net, field: "cash" as const, actual: previewActualCash },
+                    { label: "Mobile Money (MoMo)", expected: dayPm["Mobile Money"].net, field: "momo" as const, actual: previewActualMomo },
+                    { label: "Bank Transfer / Cheque", expected: dayPm["Bank Transfer"].net, field: "bank" as const, actual: previewActualBank },
+                    { label: "Card Terminal", expected: dayPm["Card"].net, field: "card" as const, actual: previewActualCard },
+                  ].map((row) => {
+                    const rowVar = row.actual - row.expected;
+                    return (
+                      <div key={row.field} className="p-3.5 rounded-2xl bg-gray-50 border border-gray-200 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-black text-xs text-black">{row.label}</span>
+                          <span className="text-[11px] font-bold text-gray-500">
+                            Exp: RWF {row.expected.toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            disabled={isSelectedDateLocked}
+                            value={currentCount[row.field]}
+                            placeholder={String(row.expected)}
+                            onChange={(e) => updateCountField(row.field, e.target.value)}
+                            className="flex-1 px-3 py-2.5 rounded-xl border border-gray-300 bg-white font-black text-sm text-black focus:outline-none focus:border-gold disabled:opacity-60"
+                          />
+                          <span
+                            className={`text-xs font-black shrink-0 ${
+                              rowVar === 0
+                                ? "text-emerald-600"
+                                : rowVar > 0
+                                ? "text-blue-600"
+                                : "text-red-600"
+                            }`}
+                          >
+                            {rowVar === 0 ? "0" : `${rowVar > 0 ? "+" : ""}${rowVar.toLocaleString()}`}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <div className="p-3.5 rounded-2xl bg-black text-white flex items-center justify-between">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-gold">Total Reconciled</p>
+                      <p className="text-base font-black">RWF {previewActualTotal.toLocaleString()}</p>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-xs font-black ${
+                        previewVariance === 0
+                          ? "bg-emerald-500 text-white"
+                          : "bg-red-500 text-white"
+                      }`}
+                    >
+                      {previewVariance === 0
+                        ? "Exact Match"
+                        : `${previewVariance > 0 ? "+" : ""}${previewVariance.toLocaleString()}`}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left text-sm">
                     <thead className="bg-gray-50 text-gray-500 border-b border-gray-200 text-xs uppercase">
                       <tr>
@@ -1567,6 +1597,7 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                             <td className="px-4 py-3.5 text-right">
                               <input
                                 type="number"
+                                inputMode="numeric"
                                 disabled={isSelectedDateLocked}
                                 value={currentCount[row.field]}
                                 placeholder={String(row.expected)}
@@ -1762,6 +1793,7 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                       </label>
                       <input
                         type="number"
+                        inputMode="numeric"
                         required
                         min="1"
                         disabled={isSelectedDateLocked}
@@ -1869,6 +1901,7 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                       </label>
                       <input
                         type="number"
+                        inputMode="numeric"
                         required
                         min="1"
                         disabled={isSelectedDateLocked}
@@ -1986,7 +2019,66 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                 </div>
               </div>
 
-              <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
+              {/* Mobile Ledger Card View (Paginated for 60fps on phones) */}
+              <div className="block md:hidden divide-y divide-gray-100">
+                {filteredLedgerRows.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-xs text-gray-400">
+                    No ledger entries match the current filter.
+                  </p>
+                ) : (
+                  filteredLedgerRows.slice(0, ledgerVisibleCount).map((row) => {
+                    const rowLocked = closedDateSet.has(row.date);
+                    return (
+                      <div key={row.id} className="p-4 flex items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${
+                                row.kind === "expense"
+                                  ? "bg-red-100 text-red-700"
+                                  : "bg-gray-100 text-gray-800"
+                              }`}
+                            >
+                              {row.stream}
+                            </span>
+                            <span className="text-[10px] font-bold text-gray-400 tabular-nums">{row.date}</span>
+                            <span className="text-[10px] font-semibold text-gray-500">· {row.method}</span>
+                          </div>
+                          <p className="text-xs font-bold text-gray-900 leading-snug">{row.description}</p>
+                          <p className="text-[10px] font-mono text-gray-400 truncate">
+                            {row.reference}{row.recordedBy ? ` · ${row.recordedBy}` : ""}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0 flex flex-col items-end gap-1.5">
+                          <span
+                            className={`text-sm font-black tabular-nums ${
+                              row.amount >= 0 ? "text-emerald-600" : "text-red-600"
+                            }`}
+                          >
+                            {row.amount >= 0 ? "+" : "-"}RWF {Math.abs(row.amount).toLocaleString()}
+                          </span>
+                          {row.deletableType && !rowLocked && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (row.deletableType === "expense") deleteExpense(row.rawId);
+                                if (row.deletableType === "other") deleteOtherRevenue(row.rawId);
+                              }}
+                              className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                              aria-label="Delete entry"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto max-h-[500px] overflow-y-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-gray-50 text-gray-500 border-b border-gray-100 uppercase sticky top-0">
                     <tr>
@@ -2007,10 +2099,8 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                         </td>
                       </tr>
                     ) : (
-                      filteredLedgerRows.map((row) => {
-                        const rowLocked = dayClosures.some(
-                          (c) => extractIsoDate(c.date) === row.date && c.status === "Closed"
-                        );
+                      filteredLedgerRows.slice(0, ledgerVisibleCount).map((row) => {
+                        const rowLocked = closedDateSet.has(row.date);
                         return (
                           <tr key={row.id} className="hover:bg-gray-50/80">
                             <td className="px-5 py-3 font-bold text-gray-600 tabular-nums whitespace-nowrap">
@@ -2069,6 +2159,18 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                   </tbody>
                 </table>
               </div>
+
+              {filteredLedgerRows.length > ledgerVisibleCount && (
+                <div className="p-3 border-t border-gray-100 bg-gray-50/50 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setLedgerVisibleCount((c) => c + 25)}
+                    className="px-4 py-2 rounded-xl bg-white border border-gray-300 hover:border-black text-xs font-bold text-black cursor-pointer"
+                  >
+                    Load more ({filteredLedgerRows.length - ledgerVisibleCount} remaining)
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -2108,13 +2210,13 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
               </div>
             )}
 
-            {/* AR Aging Buckets */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* AR Aging Buckets (Clean unified bar) */}
+            <div className="bg-white border border-gray-200 rounded-2xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-gray-100 overflow-hidden">
               {([
-                { key: "current" as AgingBucket, label: "Current (Not Yet Due)", tone: "border-gray-200 text-black" },
-                { key: "1-30" as AgingBucket, label: "1–30 Days Overdue", tone: "border-amber-200 bg-amber-50/40 text-amber-800" },
-                { key: "31-60" as AgingBucket, label: "31–60 Days Overdue", tone: "border-orange-200 bg-orange-50/40 text-orange-800" },
-                { key: "60+" as AgingBucket, label: "60+ Days Critical", tone: "border-red-200 bg-red-50/50 text-red-700" },
+                { key: "current" as AgingBucket, label: "Current", numClass: "text-black" },
+                { key: "1-30" as AgingBucket, label: "1–30 Days Overdue", numClass: "text-amber-600" },
+                { key: "31-60" as AgingBucket, label: "31–60 Days Overdue", numClass: "text-orange-600" },
+                { key: "60+" as AgingBucket, label: "60+ Days Critical", numClass: "text-red-600" },
               ]).map((b) => {
                 const stats = receivables.byBucket[b.key];
                 const selected = arBucketFilter === b.key;
@@ -2123,15 +2225,15 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                     key={b.key}
                     type="button"
                     onClick={() => setArBucketFilter(selected ? "ALL" : b.key)}
-                    className={`text-left p-5 rounded-3xl border-2 transition-all cursor-pointer ${b.tone} ${
-                      selected ? "ring-2 ring-black" : ""
+                    className={`text-left p-4 transition-colors cursor-pointer ${
+                      selected ? "bg-amber-50/70 ring-inset ring-2 ring-black" : "hover:bg-gray-50"
                     }`}
                   >
-                    <p className="text-[11px] font-bold uppercase tracking-wider opacity-80">{b.label}</p>
-                    <p className="text-2xl font-black mt-1 tabular-nums">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">{b.label}</p>
+                    <p className={`text-xl font-black mt-0.5 tabular-nums ${b.numClass}`}>
                       RWF {stats.amount.toLocaleString()}
                     </p>
-                    <p className="text-[11px] font-semibold opacity-75 mt-1">
+                    <p className="text-[11px] font-medium text-gray-500 mt-0.5">
                       {stats.count} open account{stats.count === 1 ? "" : "s"}
                     </p>
                   </button>
@@ -2166,7 +2268,63 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
+              {/* Mobile Receivables Cards */}
+              <div className="block md:hidden divide-y divide-gray-100 tabular-nums">
+                {filteredReceivables.length === 0 ? (
+                  <div className="px-4 py-8 text-center text-xs text-gray-400">
+                    <CheckCircle2 size={22} className="mx-auto text-emerald-500 mb-1.5" />
+                    No outstanding balances match this filter.
+                  </div>
+                ) : (
+                  filteredReceivables.map((item: ReceivableItem) => (
+                    <div key={item.id} className="p-4 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                            <span className="px-2 py-0.5 rounded-md bg-gray-100 font-bold text-[10px] text-gray-800">
+                              {item.source}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                item.daysOverdue === 0
+                                  ? "bg-gray-100 text-gray-600"
+                                  : item.daysOverdue <= 30
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-red-100 text-red-700"
+                              }`}
+                            >
+                              {item.daysOverdue === 0 ? "Current" : `${item.daysOverdue}d overdue`}
+                            </span>
+                          </div>
+                          <p className="text-sm font-black text-gray-900 truncate">{item.guestOrClient}</p>
+                          <p className="text-[11px] font-mono text-gray-400">
+                            {item.reference} · Due {item.dueDate}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p className="text-sm font-black text-red-600">RWF {item.balanceDue.toLocaleString()}</p>
+                          <p className="text-[10px] text-gray-400">of {item.totalAmount.toLocaleString()}</p>
+                        </div>
+                      </div>
+                      <div className="flex justify-end">
+                        <Link
+                          href={
+                            item.source === "Invoice"
+                              ? `/${lang}/dashboard/invoices`
+                              : `/${lang}/dashboard/bookings`
+                          }
+                          className="px-3.5 py-2 rounded-xl bg-black hover:bg-gold hover:text-black text-white font-bold text-xs transition-colors"
+                        >
+                          Settle Account →
+                        </Link>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Desktop Receivables Table */}
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-gray-50 text-gray-500 border-b border-gray-100 uppercase">
                     <tr>
@@ -2305,7 +2463,106 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
+              {/* Mobile Advances Cards */}
+              <div className="block md:hidden divide-y divide-gray-100 tabular-nums">
+                {visibleAdvances.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-xs text-gray-400">
+                    No customer deposit folios match this filter.
+                  </p>
+                ) : (
+                  visibleAdvances.map((adv, idx) => {
+                    const refunded = adv.refundedAmount || 0;
+                    const remaining =
+                      adv.balanceRemaining !== undefined
+                        ? adv.balanceRemaining
+                        : Math.max(0, adv.totalAmount - adv.consumedAmount - refunded);
+                    const ageDays = Math.max(0, diffDaysIso(adv.depositDate, todayIso));
+                    return (
+                      <div key={`m-adv-${adv.id}-${idx}`} className="p-4 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-black text-gray-900 truncate">{adv.guestName}</p>
+                            <p className="text-[11px] text-gray-500">
+                              {adv.depositDate} ({ageDays}d) · {adv.paymentMethod}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="text-base font-black text-amber-700">RWF {remaining.toLocaleString()}</p>
+                            <p className="text-[10px] text-gray-400">
+                              of {adv.totalAmount.toLocaleString()}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {remaining > 0 && adv.status === "Active" && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConsumingAdvance(adv);
+                                  setConsumeForm({
+                                    amount: "",
+                                    department: "Dining & Bar",
+                                    date: selectedDate,
+                                    reason: "Dining / Bar tab",
+                                  });
+                                }}
+                                className="flex-1 py-2 px-2.5 bg-black text-white rounded-xl text-xs font-bold cursor-pointer"
+                              >
+                                Consume
+                              </button>
+                              {receivables.items.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const guestLower = adv.guestName.trim().toLowerCase();
+                                    const preferred =
+                                      receivables.items.find((r) =>
+                                        r.guestOrClient.toLowerCase().includes(guestLower)
+                                      ) || receivables.items[0];
+                                    setApplyingAdvance(adv);
+                                    setApplyBillForm({
+                                      billKey: preferred ? preferred.id : "",
+                                      amount: preferred
+                                        ? String(Math.min(remaining, preferred.balanceDue))
+                                        : "",
+                                      date: selectedDate,
+                                      note: "",
+                                    });
+                                  }}
+                                  className="flex-1 py-2 px-2.5 bg-indigo-600 text-white rounded-xl text-xs font-bold cursor-pointer"
+                                >
+                                  Apply to Bill
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRefundingAdvance(adv);
+                                  setRefundForm({ amount: String(remaining), reason: "Guest cancelled / unused balance" });
+                                }}
+                                className="py-2 px-3 bg-red-50 text-red-700 border border-red-200 rounded-xl text-xs font-bold cursor-pointer"
+                              >
+                                Refund
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setStatementAdvanceId(adv.id)}
+                            className="py-2 px-3 bg-gray-100 text-gray-800 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <FileText size={12} /> Statement
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Desktop Advances Table */}
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-gray-50 text-gray-500 border-b border-gray-100 uppercase">
                     <tr>
@@ -2650,11 +2907,9 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
 
       {/* Modal: Receive Customer Advance */}
       {showAddAdvanceModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs print:hidden">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="bg-white rounded-3xl p-7 w-full max-w-md shadow-2xl relative"
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 print:hidden">
+          <div
+            className="bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-7 w-full max-w-md max-h-[90dvh] overflow-y-auto shadow-2xl relative"
           >
             <button
               type="button"
@@ -2769,17 +3024,15 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                 </button>
               </div>
             </form>
-          </motion.div>
+          </div>
         </div>
       )}
 
       {/* Modal: Consume Advance for Direct Service (Recognizes USALI Earned Revenue) */}
       {consumingAdvance && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs print:hidden">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="bg-white rounded-3xl p-7 w-full max-w-md shadow-2xl relative"
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 print:hidden">
+          <div
+            className="bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-7 w-full max-w-md max-h-[90dvh] overflow-y-auto shadow-2xl relative"
           >
             <button
               type="button"
@@ -2878,17 +3131,15 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                 </button>
               </div>
             </form>
-          </motion.div>
+          </div>
         </div>
       )}
 
       {/* Modal: Apply Advance Credit to Open Unpaid Bill (AR Settlement, Zero Cash Double-Count) */}
       {applyingAdvance && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs print:hidden">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="bg-white rounded-3xl p-7 w-full max-w-lg shadow-2xl relative"
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 print:hidden">
+          <div
+            className="bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-7 w-full max-w-lg max-h-[90dvh] overflow-y-auto shadow-2xl relative"
           >
             <button
               type="button"
@@ -2993,17 +3244,15 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                 </button>
               </div>
             </form>
-          </motion.div>
+          </div>
         </div>
       )}
 
       {/* Modal: Guest Advance Folio Statement & Printable Receipt */}
       {statementAdvance && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs print:hidden">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="bg-white rounded-3xl p-7 w-full max-w-2xl max-h-[85vh] overflow-y-auto shadow-2xl relative"
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 print:hidden">
+          <div
+            className="bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-7 w-full max-w-2xl max-h-[90dvh] overflow-y-auto shadow-2xl relative"
           >
             <button
               type="button"
@@ -3169,17 +3418,15 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                 <Printer size={14} /> Print Guest Statement
               </button>
             </div>
-          </motion.div>
+          </div>
         </div>
       )}
 
       {/* Modal: Audited Refund Deposit */}
       {refundingAdvance && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs print:hidden">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="bg-white rounded-3xl p-7 w-full max-w-md shadow-2xl relative"
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 print:hidden">
+          <div
+            className="bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-7 w-full max-w-md max-h-[90dvh] overflow-y-auto shadow-2xl relative"
           >
             <button
               type="button"
@@ -3238,17 +3485,15 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                 </button>
               </div>
             </form>
-          </motion.div>
+          </div>
         </div>
       )}
 
       {/* Modal: Reopen Closed Business Day */}
       {showReopenModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs print:hidden">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="bg-white rounded-3xl p-7 w-full max-w-md shadow-2xl relative"
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 print:hidden">
+          <div
+            className="bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-7 w-full max-w-md max-h-[90dvh] overflow-y-auto shadow-2xl relative"
           >
             <button
               type="button"
@@ -3286,17 +3531,15 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                 </button>
               </div>
             </form>
-          </motion.div>
+          </div>
         </div>
       )}
 
       {/* Modal: Verify Exact Paid Amount on Partially Paid Sauna/Conference */}
       {verifyPartialTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs print:hidden">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="bg-white rounded-3xl p-7 w-full max-w-md shadow-2xl relative"
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 print:hidden">
+          <div
+            className="bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-7 w-full max-w-md max-h-[90dvh] overflow-y-auto shadow-2xl relative"
           >
             <button
               type="button"
@@ -3341,17 +3584,19 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                 </button>
               </div>
             </form>
-          </motion.div>
+          </div>
         </div>
       )}
 
-      {/* ── Official Print-Only Executive Financial Statement ─────────── */}
-      <FinancePrintReport
-        snapshot={snapshot}
-        preparedBy={currentUser?.displayName || currentUser?.email}
-        preparedRole={currentUser?.role}
-        dayClosure={activeClosure}
-      />
+      {/* ── Official Print-Only Executive Financial Statement (Lazy-Mounted!) ── */}
+      {isPrinting && (
+        <FinancePrintReport
+          snapshot={snapshot}
+          preparedBy={currentUser?.displayName || currentUser?.email}
+          preparedRole={currentUser?.role}
+          dayClosure={activeClosure}
+        />
+      )}
     </>
   );
 }

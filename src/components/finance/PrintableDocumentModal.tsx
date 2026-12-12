@@ -1,9 +1,14 @@
 "use client";
 
-import React, { useRef } from "react";
+import React, { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import Image from "next/image";
 import { Invoice, Receipt } from "@/types/finance";
-import { formatCurrency } from "@/lib/financeCalculations";
+import {
+  formatCurrency,
+  normalizePaymentInstructions,
+  normalizeVendorPaymentInfo,
+} from "@/lib/financeCalculations";
 import { X, Printer, Download, CheckCircle, Clock, AlertTriangle, Building2, User, CreditCard } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -24,14 +29,28 @@ export default function PrintableDocumentModal({
 }: PrintableDocumentModalProps) {
   const printContentRef = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    document.body.classList.add("printing-document-modal");
+    return () => {
+      document.body.classList.remove("printing-document-modal");
+    };
+  }, [isOpen]);
+
   if (!isOpen) return null;
+
+  const vendor = normalizeVendorPaymentInfo(
+    type === "invoice" ? invoice?.vendor : receipt?.vendor
+  );
+  const paymentInstructions =
+    type === "invoice" ? normalizePaymentInstructions(invoice?.payment_instructions) : "";
 
   const handlePrint = () => {
     window.print();
   };
 
   const handleDownloadJSON = () => {
-    let dataToExport: any = null;
+    let dataToExport: Record<string, unknown> | null = null;
     let fileName = "document.json";
 
     if (type === "invoice" && invoice) {
@@ -42,7 +61,7 @@ export default function PrintableDocumentModal({
         status: invoice.status,
         currency: invoice.currency,
         order_id: invoice.order_id,
-        vendor: invoice.vendor,
+        vendor,
         customer: invoice.customer,
         items: invoice.items.map((it) => ({
           item_id: it.item_id,
@@ -56,7 +75,7 @@ export default function PrintableDocumentModal({
         })),
         summary: invoice.summary,
         payment_terms: invoice.payment_terms,
-        payment_instructions: invoice.payment_instructions,
+        payment_instructions: paymentInstructions,
         notes: invoice.notes,
       };
       fileName = `${invoice.invoice_number}.json`;
@@ -69,7 +88,7 @@ export default function PrintableDocumentModal({
         payment_method: receipt.payment_method,
         transaction_reference: receipt.transaction_reference,
         amount_received: receipt.amount_received,
-        vendor: receipt.vendor,
+        vendor,
         customer: receipt.customer,
         total_invoice_amount: receipt.total_invoice_amount,
         total_paid_to_date: receipt.total_paid_to_date,
@@ -97,14 +116,14 @@ export default function PrintableDocumentModal({
 
   const currentStatus = type === "invoice" ? invoice?.status : receipt?.payment_status;
 
-  return (
+  const modalContent = (
     <AnimatePresence>
-      <div className="fixed inset-0 z-[100] flex items-start justify-center p-4 pt-20 pb-10 bg-black/80 backdrop-blur-sm overflow-y-auto print:p-0 print:bg-white print:static">
+      <div className="printable-modal-root fixed inset-0 z-[100] flex items-start justify-center p-4 pt-20 pb-10 bg-black/80 backdrop-blur-sm overflow-y-auto print:p-0 print:bg-white print:static print:block print:overflow-visible">
         <motion.div
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.95 }}
-          className="bg-white rounded-3xl shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-gray-200 print:border-none print:shadow-none print:max-w-none print:max-h-none"
+          className="bg-white rounded-3xl shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-gray-200 print:border-none print:shadow-none print:rounded-none print:max-w-none print:max-h-none print:overflow-visible print:transform-none"
         >
           {/* Modal Header Actions (Hidden in Print) */}
           <div className="flex items-center justify-between px-8 py-5 border-b border-gray-100 bg-gray-50/80 print:hidden">
@@ -145,10 +164,10 @@ export default function PrintableDocumentModal({
           {/* Printable Document Body */}
           <div
             ref={printContentRef}
-            className="p-8 md:p-12 overflow-y-auto flex-1 bg-white text-black font-sans print:p-0 print:overflow-visible"
+            className="p-8 md:p-12 overflow-y-auto flex-1 bg-white text-black font-sans print:p-2 print:overflow-visible"
           >
             {/* Document Header */}
-            <div className="flex flex-col sm:flex-row justify-between items-start gap-6 pb-8 border-b-2 border-gray-100">
+            <div className="flex flex-col sm:flex-row print:flex-row justify-between items-start gap-6 pb-8 print:pb-4 border-b-2 border-gray-100">
               <div>
                 <div className="flex items-center gap-3 mb-2">
                   <div className="relative w-12 h-12 rounded-xl overflow-hidden border border-gray-200 bg-white shadow-sm shrink-0 flex items-center justify-center">
@@ -169,17 +188,19 @@ export default function PrintableDocumentModal({
                     </p>
                   </div>
                 </div>
-                <div className="text-xs text-gray-500 space-y-0.5 mt-3">
-                  <p>{type === "invoice" ? invoice?.vendor.address : receipt?.vendor.address}</p>
-                  <p>Email: {type === "invoice" ? invoice?.vendor.email : receipt?.vendor.email}</p>
-                  <p>Phone: {type === "invoice" ? invoice?.vendor.phone : receipt?.vendor.phone}</p>
-                  <p className="font-semibold text-gray-700">
-                    TIN / VAT: {type === "invoice" ? invoice?.vendor.tax_id : receipt?.vendor.tax_id}
-                  </p>
+                <div className="text-xs text-gray-500 space-y-0.5 mt-3 print:mt-2">
+                  <p>{vendor.address}</p>
+                  <p>Email: {vendor.email}</p>
+                  <p>Phone: {vendor.phone}</p>
+                  {vendor.tax_id && (
+                    <p className="font-semibold text-gray-700">
+                      TIN / VAT: {vendor.tax_id}
+                    </p>
+                  )}
                 </div>
               </div>
 
-              <div className="text-left sm:text-right">
+              <div className="text-left sm:text-right print:text-right">
                 <h2 className="text-3xl font-black uppercase tracking-wider text-black font-heading">
                   {type === "invoice" ? "INVOICE" : "RECEIPT"}
                 </h2>
@@ -188,7 +209,7 @@ export default function PrintableDocumentModal({
                 </p>
 
                 {/* Status Badge */}
-                <div className="mt-3">
+                <div className="mt-3 print:mt-2">
                   <span
                     className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider ${
                       currentStatus === "PAID" || currentStatus === "FULLY_PAID"
@@ -209,7 +230,7 @@ export default function PrintableDocumentModal({
                   </span>
                 </div>
 
-                <div className="text-xs text-gray-600 mt-4 space-y-1">
+                <div className="text-xs text-gray-600 mt-4 print:mt-2 space-y-1">
                   {type === "invoice" && invoice ? (
                     <>
                       <p>
@@ -247,7 +268,7 @@ export default function PrintableDocumentModal({
             </div>
 
             {/* Bill To / Customer Details */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-8 my-8 p-6 bg-gray-50/80 rounded-2xl border border-gray-100">
+            <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-8 print:gap-5 my-8 print:my-4 p-6 print:p-4 bg-gray-50/80 rounded-2xl border border-gray-100 break-inside-avoid">
               <div>
                 <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-2 flex items-center gap-1.5">
                   <User size={14} /> Customer Information (Bill To)
@@ -310,16 +331,16 @@ export default function PrintableDocumentModal({
                       <strong className="text-gray-900">Terms:</strong> {invoice?.payment_terms}
                     </p>
                     <p>
-                      <strong className="text-gray-900">Bank:</strong> {invoice?.vendor.bank_name}
+                      <strong className="text-gray-900">Bank:</strong> {vendor.bank_name}
                     </p>
                     <p>
-                      <strong className="text-gray-900">A/C Name:</strong> {invoice?.vendor.account_name}
+                      <strong className="text-gray-900">A/C Name:</strong> {vendor.account_name}
                     </p>
                     <p className="font-mono">
-                      <strong className="text-gray-900">A/C No:</strong> {invoice?.vendor.account_number}
+                      <strong className="text-gray-900">A/C No:</strong> {vendor.account_number}
                     </p>
-                    <p>
-                      <strong className="text-gray-900">MTN MoMo:</strong> {invoice?.vendor.momo_code}
+                    <p className="font-mono">
+                      <strong className="text-gray-900">MTN MoMo Pay Code:</strong> {vendor.momo_code}
                     </p>
                   </div>
                 </div>
@@ -328,36 +349,36 @@ export default function PrintableDocumentModal({
 
             {/* Line Items Table (For Invoice) */}
             {type === "invoice" && invoice && (
-              <div className="my-8 overflow-hidden rounded-2xl border border-gray-200">
-                <table className="w-full text-left text-sm">
+              <div className="my-8 print:my-4 overflow-hidden rounded-2xl border border-gray-200">
+                <table className="w-full text-left text-sm print:text-xs">
                   <thead className="bg-black text-white text-xs font-bold uppercase tracking-wider">
                     <tr>
-                      <th className="px-6 py-4">Item & Description</th>
-                      <th className="px-4 py-4 text-center">Qty</th>
-                      <th className="px-4 py-4 text-right">Unit Price</th>
-                      <th className="px-4 py-4 text-right">Discount</th>
-                      <th className="px-4 py-4 text-right">Tax (18%)</th>
-                      <th className="px-6 py-4 text-right">Net Total</th>
+                      <th className="px-6 py-4 print:px-4 print:py-2.5">Item & Description</th>
+                      <th className="px-4 py-4 print:px-3 print:py-2.5 text-center">Qty</th>
+                      <th className="px-4 py-4 print:px-3 print:py-2.5 text-right">Unit Price</th>
+                      <th className="px-4 py-4 print:px-3 print:py-2.5 text-right">Discount</th>
+                      <th className="px-4 py-4 print:px-3 print:py-2.5 text-right">Tax (18%)</th>
+                      <th className="px-6 py-4 print:px-4 print:py-2.5 text-right">Net Total</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100 font-medium">
                     {invoice.items.map((item, idx) => (
                       <tr key={idx} className={idx % 2 === 0 ? "bg-white" : "bg-gray-50/50"}>
-                        <td className="px-6 py-4">
+                        <td className="px-6 py-4 print:px-4 print:py-2.5">
                           <p className="font-bold text-black">{item.description}</p>
                           <p className="text-xs text-gray-400 font-mono">{item.item_id}</p>
                         </td>
-                        <td className="px-4 py-4 text-center font-bold text-gray-800">{item.quantity}</td>
-                        <td className="px-4 py-4 text-right text-gray-700">
+                        <td className="px-4 py-4 print:px-3 print:py-2.5 text-center font-bold text-gray-800">{item.quantity}</td>
+                        <td className="px-4 py-4 print:px-3 print:py-2.5 text-right text-gray-700">
                           {formatCurrency(item.unit_price, invoice.currency)}
                         </td>
-                        <td className="px-4 py-4 text-right text-red-600">
+                        <td className="px-4 py-4 print:px-3 print:py-2.5 text-right text-red-600">
                           {item.discount_amount > 0 ? `-${formatCurrency(item.discount_amount, invoice.currency)}` : "-"}
                         </td>
-                        <td className="px-4 py-4 text-right text-gray-600">
+                        <td className="px-4 py-4 print:px-3 print:py-2.5 text-right text-gray-600">
                           {formatCurrency(item.tax_amount, invoice.currency)}
                         </td>
-                        <td className="px-6 py-4 text-right font-black text-black">
+                        <td className="px-6 py-4 print:px-4 print:py-2.5 text-right font-black text-black">
                           {formatCurrency(item.line_total, invoice.currency)}
                         </td>
                       </tr>
@@ -368,31 +389,31 @@ export default function PrintableDocumentModal({
             )}
 
             {/* Calculations Summary Section */}
-            <div className="flex flex-col sm:flex-row justify-between items-start gap-8 my-8">
+            <div className="flex flex-col sm:flex-row print:flex-row justify-between items-start gap-8 print:gap-5 my-8 print:my-4 break-inside-avoid">
               {/* Notes & Instructions */}
-              <div className="w-full sm:w-1/2 space-y-4">
+              <div className="w-full sm:w-1/2 print:w-1/2 space-y-4 print:space-y-3">
                 {type === "invoice" && invoice?.notes && (
-                  <div className="p-4 bg-gray-50 rounded-xl border border-gray-200 text-xs">
+                  <div className="p-4 print:p-3 bg-gray-50 rounded-xl border border-gray-200 text-xs">
                     <p className="font-bold uppercase tracking-wider text-gray-500 mb-1">Notes & Remarks</p>
                     <p className="text-gray-700">{invoice.notes}</p>
                   </div>
                 )}
                 {type === "receipt" && receipt?.notes && (
-                  <div className="p-4 bg-gray-50 rounded-xl border border-gray-200 text-xs">
+                  <div className="p-4 print:p-3 bg-gray-50 rounded-xl border border-gray-200 text-xs">
                     <p className="font-bold uppercase tracking-wider text-gray-500 mb-1">Receipt Notes</p>
                     <p className="text-gray-700">{receipt.notes}</p>
                   </div>
                 )}
-                {type === "invoice" && invoice?.payment_instructions && (
-                  <div className="p-4 bg-gold/10 rounded-xl border border-gold/30 text-xs">
+                {type === "invoice" && paymentInstructions && (
+                  <div className="p-4 print:p-3 bg-gold/10 rounded-xl border border-gold/30 text-xs">
                     <p className="font-bold uppercase tracking-wider text-black mb-1">Payment Instructions</p>
-                    <p className="text-gray-800 font-medium">{invoice.payment_instructions}</p>
+                    <p className="text-gray-800 font-medium">{paymentInstructions}</p>
                   </div>
                 )}
               </div>
 
               {/* Totals Table */}
-              <div className="w-full sm:w-80 space-y-2 text-sm bg-gray-50 p-6 rounded-2xl border border-gray-200">
+              <div className="w-full sm:w-80 print:w-72 space-y-2 text-sm print:text-xs bg-gray-50 p-6 print:p-4 rounded-2xl border border-gray-200">
                 {type === "invoice" && invoice ? (
                   <>
                     <div className="flex justify-between text-gray-600">
@@ -419,15 +440,15 @@ export default function PrintableDocumentModal({
                         <span className="font-bold">{formatCurrency(invoice.summary.shipping_fee, invoice.currency)}</span>
                       </div>
                     )}
-                    <div className="border-t-2 border-gray-300 pt-2.5 flex justify-between text-base font-black text-black">
+                    <div className="border-t-2 border-gray-300 pt-2.5 flex justify-between text-base print:text-sm font-black text-black">
                       <span>Grand Total:</span>
-                      <span className="text-lg">{formatCurrency(invoice.summary.grand_total, invoice.currency)}</span>
+                      <span className="text-lg print:text-base">{formatCurrency(invoice.summary.grand_total, invoice.currency)}</span>
                     </div>
-                    <div className="flex justify-between text-green-700 text-sm font-semibold pt-1">
+                    <div className="flex justify-between text-green-700 text-sm print:text-xs font-semibold pt-1">
                       <span>Amount Paid:</span>
                       <span>{formatCurrency(invoice.summary.amount_paid, invoice.currency)}</span>
                     </div>
-                    <div className="border-t border-gray-200 pt-2 flex justify-between text-base font-black text-red-600">
+                    <div className="border-t border-gray-200 pt-2 flex justify-between text-base print:text-sm font-black text-red-600">
                       <span>Balance Due:</span>
                       <span>{formatCurrency(invoice.summary.balance_due, invoice.currency)}</span>
                     </div>
@@ -441,7 +462,7 @@ export default function PrintableDocumentModal({
                       </div>
                       <div className="flex justify-between text-green-700 font-bold border-t border-gray-200 pt-2">
                         <span>Amount Paid This Receipt:</span>
-                        <span className="text-base">{formatCurrency(receipt.amount_received, receipt.currency || "RWF")}</span>
+                        <span className="text-base print:text-sm">{formatCurrency(receipt.amount_received, receipt.currency || "RWF")}</span>
                       </div>
                       <div className="flex justify-between text-gray-700 text-xs">
                         <span>Cumulative Total Paid:</span>
@@ -460,7 +481,7 @@ export default function PrintableDocumentModal({
             </div>
 
             {/* Document Footer / Official Sign-off */}
-            <div className="mt-12 pt-6 border-t-2 border-gray-100 flex flex-col sm:flex-row justify-between items-center sm:items-end gap-4 text-center sm:text-left">
+            <div className="mt-12 print:mt-6 pt-6 print:pt-4 border-t-2 border-gray-100 flex flex-col sm:flex-row print:flex-row justify-between items-center sm:items-end print:items-end gap-4 text-center sm:text-left print:text-left break-inside-avoid">
               <div>
                 <p className="font-serif italic text-gray-500">
                   &ldquo;Excellence in hospitality and corporate comfort.&rdquo;
@@ -469,12 +490,12 @@ export default function PrintableDocumentModal({
                   Generated by Hollywood Hotel Financial System. Document is officially registered and valid.
                 </p>
               </div>
-              <div className="text-center sm:text-right">
+              <div className="text-center sm:text-right print:text-right">
                 <div className="inline-block border-b border-black w-40 pb-1 mb-1"></div>
                 <p className="text-[11px] font-bold text-gray-700 uppercase">Authorized Finance Officer</p>
               </div>
             </div>
-            
+
             {/* Bottom Actions (Hidden in Print) */}
             <div className="mt-8 pt-6 flex justify-center print:hidden">
               <button
@@ -490,4 +511,7 @@ export default function PrintableDocumentModal({
       </div>
     </AnimatePresence>
   );
+
+  if (typeof document === "undefined") return modalContent;
+  return createPortal(modalContent, document.body);
 }

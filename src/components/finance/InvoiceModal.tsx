@@ -125,7 +125,7 @@ export default function InvoiceModal({
         setCurrency("RWF");
         setPaymentTerms("Net 14");
         setPaymentInstructions(
-          `Bank Transfer to ${vendorConfig.bank_name} A/C ${vendorConfig.account_number} or MTN MoMo: ${vendorConfig.momo_code}`
+          `Bank Transfer to ${vendorConfig.bank_name} A/C ${vendorConfig.account_number} or MTN MoMo Pay Code: ${vendorConfig.momo_code} (${vendorConfig.account_name || "Hollywood Hotel"})`
         );
         setNotes("Thank you for choosing Hollywood Hotel. We appreciate your business!");
         setOrderId("");

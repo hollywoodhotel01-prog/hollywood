@@ -90,6 +90,26 @@ export async function POST(request) {
 
     const reportDate = resolveReportDate(report.periodFrom);
 
+    // Night Audit Guard: never overwrite a business day that has already been Closed & Locked!
+    try {
+      const closuresSheet = await getSheet('DayClosures');
+      const closureRows = await getSheetRows(closuresSheet, { useCache: true });
+      const lockedRow = closureRows.find(
+        (r) => String(r.get('Date') || '').trim() === reportDate && String(r.get('Status') || '').trim() === 'Closed'
+      );
+      if (lockedRow) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Business day ${reportDate} is Closed & Locked by Night Audit (closed by ${lockedRow.get('ClosedBy') || 'Accountant'}). Reopen the day in Finance Hub before replacing its POS report.`,
+          },
+          { status: 409 }
+        );
+      }
+    } catch {
+      // DayClosures sheet does not exist yet — safe to proceed
+    }
+
     // Save to Google Sheets — track success/failure to report back to the UI
     let sheetsSaved = false;
     let sheetsError = null;
@@ -152,8 +172,13 @@ export async function POST(request) {
       sheetsError = err instanceof Error ? err.message : String(err);
     }
 
-    // Return parsed report + sheets save status so the dashboard can show both
-    return NextResponse.json({ success: true, report, sheetsSaved, sheetsError });
+    // Return parsed report (with resolved ISO reportDate) + sheets save status
+    return NextResponse.json({
+      success: true,
+      report: { ...report, date: reportDate },
+      sheetsSaved,
+      sheetsError,
+    });
   } catch (error) {
     console.error('Upload error:', error);
     return NextResponse.json(

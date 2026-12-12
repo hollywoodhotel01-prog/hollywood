@@ -96,6 +96,7 @@ export default function OfflineSyncBanner() {
           {/* Sync Success Toast */}
           {showSyncSuccessToast && (
             <motion.div
+              key="sync-success-toast"
               initial={{ opacity: 0, y: 15, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 15, scale: 0.95 }}
@@ -116,6 +117,7 @@ export default function OfflineSyncBanner() {
           {!state.isOnline ? (
             // Offline Warning Pill
             <motion.div
+              key="status-offline"
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               className="bg-amber-500/95 text-black border border-amber-300 backdrop-blur-md px-4 py-2.5 rounded-2xl shadow-2xl flex items-center gap-3 text-xs font-bold cursor-pointer hover:bg-amber-400 transition-all select-none"
@@ -152,6 +154,7 @@ export default function OfflineSyncBanner() {
           ) : state.isSyncing ? (
             // Syncing Pill
             <motion.div
+              key="status-syncing"
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               className="bg-blue-600/95 text-white border border-blue-400/50 backdrop-blur-md px-4 py-2.5 rounded-2xl shadow-2xl flex items-center gap-3 text-xs font-bold cursor-pointer"
@@ -170,6 +173,7 @@ export default function OfflineSyncBanner() {
           ) : state.pendingCount > 0 ? (
             // Online with pending items
             <motion.div
+              key="status-pending"
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               className="bg-zinc-900/90 text-white border border-gold/40 backdrop-blur-md px-4 py-2 rounded-2xl shadow-xl flex items-center gap-2.5 text-xs font-semibold cursor-pointer hover:border-gold transition-colors"
@@ -190,6 +194,7 @@ export default function OfflineSyncBanner() {
           ) : (
             // Clean Online Badge (Collapsible indicator)
             <motion.div
+              key="status-online"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               className="bg-zinc-900/80 hover:bg-zinc-900 border border-zinc-800 text-zinc-300 backdrop-blur-md px-3 py-1.5 rounded-full shadow-lg flex items-center gap-2 text-[11px] font-medium cursor-pointer transition-all hover:text-white"
@@ -209,7 +214,10 @@ export default function OfflineSyncBanner() {
       {/* ─── MODAL: OFFLINE SYNC DETAILS & OUTBOX DRAWER ──────────────── */}
       <AnimatePresence>
         {isModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+          <div
+            key="offline-sync-modal"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+          >
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 15 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}

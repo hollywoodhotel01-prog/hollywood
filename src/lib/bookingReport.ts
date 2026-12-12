@@ -7,6 +7,7 @@ import type {
 import { extractIsoDate } from "@/lib/dateFilters";
 import {
   getBookingCollectedAmount,
+  getEventCollectedAmount,
   getSaunaCollectedAmount,
   getSaunaEarnedAmount,
   isActiveSaunaSession,
@@ -78,6 +79,7 @@ export function buildMonthlyBookingReport(params: {
   saunaBookings: SaunaBooking[];
   inHouseGuests: InHouseGuest[];
   includePending?: boolean;
+  invoicePaidByBookingId?: Map<string, number>;
 }): MonthlyBookingReport {
   const {
     month,
@@ -86,6 +88,7 @@ export function buildMonthlyBookingReport(params: {
     saunaBookings,
     inHouseGuests,
     includePending = false,
+    invoicePaidByBookingId,
   } = params;
 
   const rows: MonthlyBookingReportRow[] = [];
@@ -109,12 +112,29 @@ export function buildMonthlyBookingReport(params: {
     );
     const guests = Math.max(1, matchedGuest?.guestCount || b.numberOfRooms || 1);
     const totalValue = Math.max(0, Number(b.amount) || 0);
-    const moneyBrought = getBookingCollectedAmount({
-      status: b.status,
-      paymentStatus: b.paymentStatus,
-      amount: totalValue,
-      advancePaid: b.advancePaid,
-    });
+    const invoicedPaid = invoicePaidByBookingId?.get(b.id);
+    const moneyBrought =
+      invoicedPaid !== undefined
+        ? Math.min(totalValue, Math.max(0, invoicedPaid))
+        : getBookingCollectedAmount({
+            status: b.status,
+            paymentStatus: b.paymentStatus,
+            amount: totalValue,
+            advancePaid: b.advancePaid,
+          });
+    const derivedPaymentStatus =
+      invoicedPaid !== undefined
+        ? totalValue > 0 && moneyBrought >= totalValue
+          ? "Full Paid"
+          : moneyBrought > 0
+          ? "Partially Paid"
+          : "Not Yet Paid"
+        : b.paymentStatus ||
+          (totalValue > 0 && moneyBrought >= totalValue
+            ? "Full Paid"
+            : moneyBrought > 0
+            ? "Partially Paid"
+            : "Not Yet Paid");
 
     roomCount += 1;
     roomGuests += guests;
@@ -131,7 +151,7 @@ export function buildMonthlyBookingReport(params: {
       endDate: extractIsoDate(b.checkOut) || undefined,
       guests,
       status: b.status,
-      paymentStatus: b.paymentStatus || "Full Paid",
+      paymentStatus: derivedPaymentStatus,
       totalValue,
       moneyBrought,
     });
@@ -151,12 +171,7 @@ export function buildMonthlyBookingReport(params: {
 
     const guests = Math.max(0, Number(c.guests) || 0);
     const totalValue = Math.max(0, Number(c.amount) || 0);
-    const moneyBrought =
-      c.paymentStatus === "Full Paid"
-        ? totalValue
-        : c.paymentStatus === "Partially Paid"
-        ? Math.round(totalValue / 2)
-        : 0;
+    const moneyBrought = getEventCollectedAmount(c);
 
     eventCount += 1;
     eventGuests += guests;

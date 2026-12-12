@@ -3,6 +3,7 @@ import {
   getSheet,
   getSheetRows,
   invalidateSheetCache,
+  loadSheetHeaderRow,
   sanitizeSheetText,
   unsanitizeSheetText,
   withSheetRetry,
@@ -15,9 +16,11 @@ export async function GET(req: Request) {
 
   try {
     const sheet = await getSheet('InHouseGuests');
+    await loadSheetHeaderRow(sheet);
     const rows = await getSheetRows(sheet, { useCache: true });
     const guests = rows.map((row: any) => ({
       id: row.get('GuestID'),
+      bookingId: row.get('BookingID') || undefined,
       fullName: row.get('FullName'),
       idNumber: unsanitizeSheetText(row.get('IDNumber')),
       phone: unsanitizeSheetText(row.get('Phone')),
@@ -44,9 +47,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Guest ID, fullName, and roomAssigned are required' }, { status: 400 });
     }
     const sheet = await getSheet('InHouseGuests');
+    await loadSheetHeaderRow(sheet);
+    if (!sheet.headerValues.includes('BookingID')) {
+      await withSheetRetry(() => sheet.setHeaderRow([...sheet.headerValues, 'BookingID']));
+      invalidateSheetCache('InHouseGuests');
+    }
     await withSheetRetry(() =>
       sheet.addRow({
         GuestID: body.id,
+        BookingID: body.bookingId || '',
         FullName: body.fullName,
         IDNumber: sanitizeSheetText(body.idNumber || ''),
         Phone: sanitizeSheetText(body.phone || ''),

@@ -13,10 +13,13 @@ import {
 import {
   calculateInvoiceSummary,
   calculateLineItem,
+  DEFAULT_PAYMENT_INSTRUCTIONS,
   DEFAULT_VENDOR,
   generateInvoiceNumber,
   generateReceiptNumber,
   generateTxnReference,
+  normalizePaymentInstructions,
+  normalizeVendorPaymentInfo,
   round2,
 } from "@/lib/financeCalculations";
 import { Booking } from "./BookingContext";
@@ -87,8 +90,23 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
           getAllFromStore<Invoice>(STORES.INVOICES),
           getAllFromStore<Receipt>(STORES.RECEIPTS),
         ]);
-        if (cachedInvoices.length > 0) setInvoices(cachedInvoices);
-        if (cachedReceipts.length > 0) setReceipts(cachedReceipts);
+        if (cachedInvoices.length > 0) {
+          setInvoices(
+            cachedInvoices.map((inv) => ({
+              ...inv,
+              vendor: normalizeVendorPaymentInfo(inv.vendor),
+              payment_instructions: normalizePaymentInstructions(inv.payment_instructions),
+            }))
+          );
+        }
+        if (cachedReceipts.length > 0) {
+          setReceipts(
+            cachedReceipts.map((rec) => ({
+              ...rec,
+              vendor: normalizeVendorPaymentInfo(rec.vendor),
+            }))
+          );
+        }
       } catch (err) {
         console.warn("Could not load local finance data from IndexedDB:", err);
       }
@@ -123,22 +141,31 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       if (invJson.success && Array.isArray(invJson.invoices)) {
         const todayStr = new Date().toISOString().split("T")[0];
         const updatedInvoices = invJson.invoices.map((inv: Invoice) => {
+          const normalized: Invoice = {
+            ...inv,
+            vendor: normalizeVendorPaymentInfo(inv.vendor),
+            payment_instructions: normalizePaymentInstructions(inv.payment_instructions),
+          };
           if (
-            (inv.status === "UNPAID" || inv.status === "PARTIALLY_PAID" || inv.status === "ISSUED") &&
-            inv.due_date < todayStr &&
-            inv.summary.balance_due > 0
+            (normalized.status === "UNPAID" || normalized.status === "PARTIALLY_PAID" || normalized.status === "ISSUED") &&
+            normalized.due_date < todayStr &&
+            normalized.summary.balance_due > 0
           ) {
-            return { ...inv, status: "OVERDUE" as InvoiceStatus };
+            return { ...normalized, status: "OVERDUE" as InvoiceStatus };
           }
-          return inv;
+          return normalized;
         });
         setInvoices(updatedInvoices);
         replaceStoreData(STORES.INVOICES, updatedInvoices).catch(console.error);
       }
 
       if (recJson.success && Array.isArray(recJson.receipts)) {
-        setReceipts(recJson.receipts);
-        replaceStoreData(STORES.RECEIPTS, recJson.receipts).catch(console.error);
+        const normalizedReceipts = recJson.receipts.map((rec: Receipt) => ({
+          ...rec,
+          vendor: normalizeVendorPaymentInfo(rec.vendor),
+        }));
+        setReceipts(normalizedReceipts);
+        replaceStoreData(STORES.RECEIPTS, normalizedReceipts).catch(console.error);
       }
     } catch (e) {
       console.warn("Could not load live finance data (offline fallback active):", e);
@@ -199,7 +226,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       payment_terms: input.payment_terms || "Due in 14 Days",
       payment_instructions:
         input.payment_instructions ||
-        `Direct Transfer: ${vendorConfig.bank_name}, A/C: ${vendorConfig.account_number} or MoMo: ${vendorConfig.momo_code}`,
+        DEFAULT_PAYMENT_INSTRUCTIONS,
       notes: input.notes || "Thank you for choosing Hollywood Hotel.",
       order_id: input.order_id,
       created_at: now.toISOString(),

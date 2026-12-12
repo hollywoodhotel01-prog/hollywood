@@ -28,6 +28,7 @@ import {
 import { syncEngine } from "@/lib/syncEngine";
 import { findCategoryExact, roomMatchesCategory, getCategoryPriceStatus } from "@/lib/roomCategories";
 import { sortRecentFirst } from "@/lib/sortRecent";
+import { findBookingForInHouseGuest } from "@/lib/dueBookings";
 
 export type UserRole = "admin" | "manager" | "cashier" | "receptionist" | "accountant";
 
@@ -152,6 +153,7 @@ export interface OtherRevenue {
 
 export interface InHouseGuest {
   id: string;
+  bookingId?: string;
   fullName: string;
   idNumber: string;
   phone: string;
@@ -1082,20 +1084,8 @@ export function HotelProvider({ children }: { children: ReactNode }) {
     deleteItemFromStore(STORES.GUESTS, id).catch(console.error);
 
     if (guest) {
-      const guestNameLower = guest.fullName.toLowerCase().trim();
-      const matchedBooking =
-        bookings.find(
-          (b) =>
-            b.status === "Confirmed" &&
-            b.guestName.toLowerCase().trim() === guestNameLower &&
-            b.checkIn === guest.checkIn
-        ) ||
-        bookings.find(
-          (b) =>
-            b.status === "Confirmed" &&
-            b.guestName.toLowerCase().trim() === guestNameLower
-        );
-      if (matchedBooking) {
+      const matchedBooking = findBookingForInHouseGuest(guest, bookings);
+      if (matchedBooking && matchedBooking.status !== "Completed") {
         updateBooking(matchedBooking.id, { status: "Completed" });
       }
 

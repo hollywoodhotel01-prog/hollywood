@@ -16,6 +16,7 @@ import {
   Building,
   CreditCard,
   DollarSign,
+  Wallet,
 } from "lucide-react";
 import { motion } from "framer-motion";
 
@@ -66,6 +67,8 @@ export default function ReceiptsPage() {
         return <CreditCard size={14} className="text-purple-600" />;
       case "CASH":
         return <DollarSign size={14} className="text-green-600" />;
+      case "ADVANCE_CREDIT":
+        return <Wallet size={14} className="text-amber-600" />;
       default:
         return <ReceiptIcon size={14} className="text-gray-600" />;
     }
@@ -167,6 +170,7 @@ export default function ReceiptsPage() {
                 { id: "BANK_TRANSFER", label: "Bank Transfer" },
                 { id: "CREDIT_CARD", label: "Credit Card" },
                 { id: "CASH", label: "Cash" },
+                { id: "ADVANCE_CREDIT", label: "Advance Credit" },
               ].map((tab) => (
                 <button
                   key={tab.id}

@@ -13,13 +13,56 @@ export const DEFAULT_VENDOR: VendorInfo = {
   email: "hollywoodhotel01@gmail.com",
   phone: "+250 788 876 479",
   address: "Rwimiyaga, Nyagatare District, Rwanda",
-  tax_id: "TIN: Configure in Finance Settings",
-  bank_name: "Bank of Kigali",
-  account_name: "Hollywood Hotel Ltd",
-  account_number: "Configure Bank Account",
+  tax_id: "",
+  bank_name: "Bank of Kigali (BK)",
+  account_name: "Hollywood Hotel",
+  account_number: "100029492241",
   swift_code: "BOKIRWXX",
-  momo_code: "MoMo Merchant — Configure Code",
+  momo_code: "250257",
 };
+
+export const DEFAULT_PAYMENT_INSTRUCTIONS =
+  "Bank Transfer to Bank of Kigali (BK) A/C 100029492241 or MTN MoMo Pay Code: 250257 (Hollywood Hotel)";
+
+const MOCKED_ACCOUNT_RE = /00045-0129384-88|configure/i;
+const MOCKED_MOMO_RE = /558291|configure/i;
+const MOCKED_TIN_RE = /TIN-102938475|configure/i;
+
+export function normalizeVendorPaymentInfo(vendor?: Partial<VendorInfo> | null): VendorInfo {
+  const rawAccount = vendor?.account_number?.trim() || "";
+  const rawMomo = vendor?.momo_code?.trim() || "";
+  const rawTin = vendor?.tax_id?.trim() || "";
+
+  return {
+    name: vendor?.name?.trim() || DEFAULT_VENDOR.name,
+    email: vendor?.email?.trim() || DEFAULT_VENDOR.email,
+    phone: vendor?.phone?.trim() || DEFAULT_VENDOR.phone,
+    address: vendor?.address?.trim() || DEFAULT_VENDOR.address,
+    tax_id: !rawTin || MOCKED_TIN_RE.test(rawTin) ? "" : rawTin,
+    bank_name:
+      !vendor?.bank_name?.trim() || vendor.bank_name.trim() === "Bank of Kigali"
+        ? DEFAULT_VENDOR.bank_name
+        : vendor.bank_name.trim(),
+    account_name: vendor?.account_name?.trim() || DEFAULT_VENDOR.account_name,
+    account_number:
+      !rawAccount || MOCKED_ACCOUNT_RE.test(rawAccount)
+        ? DEFAULT_VENDOR.account_number
+        : rawAccount,
+    swift_code: vendor?.swift_code?.trim() || DEFAULT_VENDOR.swift_code,
+    momo_code:
+      !rawMomo || MOCKED_MOMO_RE.test(rawMomo)
+        ? DEFAULT_VENDOR.momo_code
+        : rawMomo,
+  };
+}
+
+export function normalizePaymentInstructions(instructions?: string | null): string {
+  const trimmed = instructions?.trim() || "";
+  if (!trimmed || MOCKED_ACCOUNT_RE.test(trimmed) || MOCKED_MOMO_RE.test(trimmed)) {
+    return DEFAULT_PAYMENT_INSTRUCTIONS;
+  }
+  return trimmed;
+}
 
 export interface ServicePreset {
   id: string;

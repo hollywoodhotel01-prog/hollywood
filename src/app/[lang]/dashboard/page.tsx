@@ -5,13 +5,13 @@ import { useFinance } from "@/context/FinanceContext";
 import { useLanguage } from "@/context/LanguageContext";
 import {
   getBookingCollectedAmount,
-  getBookingUnpaidBalance,
   getEventCollectedAmount,
   getSaunaCollectedAmount,
-  getSaunaEarnedAmount,
-  isActiveSaunaSession,
 } from "@/lib/financeCalculations";
-import { computeFinancialSnapshot } from "@/lib/accountingEngine";
+import {
+  computeFinancialComparison,
+  computeFinancialSnapshot,
+} from "@/lib/accountingEngine";
 import {
   ReportPeriod,
   extractIsoDate,
@@ -30,7 +30,7 @@ import {
   TrendingUp, TrendingDown, BarChart3, X, FileText,
   Hotel, ConciergeBell, ArrowUpRight, ArrowDownRight,
   Layers, CalendarDays, Star, Flame,
-  Plus, Trash2, Key, AlertCircle, Loader2,
+  Plus, Trash2, Key, AlertCircle, Loader2, ShieldAlert, Wallet,
 } from "lucide-react";
 import Link from "next/link";
 import { useState, useMemo, useEffect } from "react";
@@ -59,6 +59,7 @@ export default function AdminDashboardPage() {
   // ── Reports Panel ────────────────────────────────────────────────
   const [showReports, setShowReports] = useState(false);
   const [reportTab, setReportTab] = useState<"daily" | "monthly" | "reception">("daily");
+  const [showAuditAlerts, setShowAuditAlerts] = useState(false);
 
   useEffect(() => {
     if (!showReports) return;
@@ -84,63 +85,50 @@ export default function AdminDashboardPage() {
     [receipts]
   );
 
+  // Shared accounting dataset (100% unified with Finance Hub & Reports)
+  const accountingDataset = useMemo(
+    () => ({
+      bookings,
+      conferenceBookings,
+      saunaBookings,
+      dailySalesHistory,
+      expenses,
+      otherRevenues,
+      customerAdvances,
+      invoices,
+      receipts,
+      roomsData,
+      dayClosures,
+    }),
+    [
+      bookings,
+      conferenceBookings,
+      saunaBookings,
+      dailySalesHistory,
+      expenses,
+      otherRevenues,
+      customerAdvances,
+      invoices,
+      receipts,
+      roomsData,
+      dayClosures,
+    ]
+  );
+
   // Check-ins / bookings scheduled in period (for booking count KPI)
   const filteredBookings = useMemo(() => {
     return bookings.filter((b) => isDateInPeriod(b.checkIn, period, selectedDate));
   }, [bookings, period, selectedDate]);
 
-  // Room bookings with actual collected cash in the period (date of payment/advance)
-  const collectedRoomBookings = useMemo(() => {
-    return bookings.filter(
-      (b) =>
-        b.status !== "Cancelled" &&
-        !invoicedBookingIds.has(b.id) &&
-        getBookingCollectedAmount(b) > 0 &&
-        isDateInPeriod(b.advanceDate || b.checkIn, period, selectedDate)
-    );
-  }, [bookings, invoicedBookingIds, period, selectedDate]);
-
-  const filteredAdvances = useMemo(() => {
-    return (customerAdvances || []).filter(
-      (a) => (a.totalAmount || 0) > 0 && isDateInPeriod(a.depositDate, period, selectedDate)
-    );
-  }, [customerAdvances, period, selectedDate]);
-
-  const filteredReceipts = useMemo(() => {
-    return receipts.filter(
-      (r) => (r.amount_received || 0) > 0 && isDateInPeriod(r.payment_date, period, selectedDate)
-    );
-  }, [receipts, period, selectedDate]);
-
   const filteredConfBookings = useMemo(() => {
     return conferenceBookings.filter((b) => isDateInPeriod(b.date, period, selectedDate));
   }, [conferenceBookings, period, selectedDate]);
-
-  const filteredPaidEvents = useMemo(() => {
-    return filteredConfBookings.filter((c) => getEventCollectedAmount(c) > 0);
-  }, [filteredConfBookings]);
 
   const filteredSaunaBookings = useMemo(() => {
     return saunaBookings.filter((s) => isDateInPeriod(s.date, period, selectedDate));
   }, [saunaBookings, period, selectedDate]);
 
-  const filteredPaidSauna = useMemo(() => {
-    return filteredSaunaBookings.filter((s) => getSaunaCollectedAmount(s) > 0);
-  }, [filteredSaunaBookings]);
-
-  const filteredExpenses = useMemo(() => {
-    return expenses.filter((e) => isDateInPeriod(e.date, period, selectedDate));
-  }, [expenses, period, selectedDate]);
-
-  const filteredOtherRevenues = useMemo(() => {
-    return otherRevenues.filter((r) => isDateInPeriod(r.date, period, selectedDate));
-  }, [otherRevenues, period, selectedDate]);
-
-  const filteredDailySales = useMemo(() => {
-    return (dailySalesHistory || []).filter((h) => isDateInPeriod(h.date, period, selectedDate));
-  }, [dailySalesHistory, period, selectedDate]);
-
-  // ── Monthly Financial Report (Collected Cash) ─────────────────────
+  // ── Monthly Financial Report (Collected Operating Revenues — excludes unearned Customer Advances) ──
   const monthlyReport = useMemo(() => {
     const reportMap: Record<string, number> = {};
     const addMonth = (dateStr: string | undefined | null, amt: number) => {
@@ -151,21 +139,39 @@ export default function AdminDashboardPage() {
       reportMap[month] = (reportMap[month] || 0) + amt;
     };
 
+    // Net out advance bill settlements per target so applying an advance never double-counts cash
+    const advanceSettledByBooking = new Map<string, number>();
+    const advanceSettledBySauna = new Map<string, number>();
+    const advanceSettledByConference = new Map<string, number>();
+    (customerAdvances || []).forEach((a) => {
+      (a.consumptions || []).forEach((c) => {
+        if (c.mode !== "bill_settlement" || !c.targetId || (c.amount || 0) <= 0) return;
+        if (c.targetType === "booking") {
+          advanceSettledByBooking.set(c.targetId, (advanceSettledByBooking.get(c.targetId) || 0) + c.amount);
+        } else if (c.targetType === "sauna") {
+          advanceSettledBySauna.set(c.targetId, (advanceSettledBySauna.get(c.targetId) || 0) + c.amount);
+        } else if (c.targetType === "conference") {
+          advanceSettledByConference.set(c.targetId, (advanceSettledByConference.get(c.targetId) || 0) + c.amount);
+        }
+      });
+    });
+
     bookings.forEach((b) => {
       if (invoicedBookingIds.has(b.id)) return;
-      addMonth(b.advanceDate || b.checkIn, getBookingCollectedAmount(b));
-    });
-    (customerAdvances || []).forEach((a) => {
-      addMonth(a.depositDate, a.totalAmount || 0);
+      const fresh = Math.max(0, getBookingCollectedAmount(b) - (advanceSettledByBooking.get(b.id) || 0));
+      addMonth(b.advanceDate || b.checkIn, fresh);
     });
     receipts.forEach((r) => {
+      if (r.payment_method === "ADVANCE_CREDIT" || (r.transaction_reference || "").startsWith("ADV-SETTLE-")) return;
       addMonth(r.payment_date, r.amount_received || 0);
     });
     saunaBookings.forEach((s) => {
-      addMonth(s.date, getSaunaCollectedAmount(s));
+      const fresh = Math.max(0, getSaunaCollectedAmount(s) - (advanceSettledBySauna.get(s.id) || 0));
+      addMonth(s.paymentDate || s.date, fresh);
     });
     conferenceBookings.forEach((c) => {
-      addMonth(c.date, getEventCollectedAmount(c));
+      const fresh = Math.max(0, getEventCollectedAmount(c) - (advanceSettledByConference.get(c.id) || 0));
+      addMonth(c.paymentDate || c.date, fresh);
     });
     (dailySalesHistory || []).forEach((h) => {
       addMonth(h.date, h.totalSales || 0);
@@ -186,81 +192,33 @@ export default function AdminDashboardPage() {
     return date.toLocaleString('default', { month: 'long', year: 'numeric' });
   };
 
-  // ── Report Computations ───────────────────────────────────────────
+  // ── Report Computations (powered by unified Accounting Engine) ────
   const thisMonth = today.substring(0, 7);
 
-  // Drawer Daily (follows drawerDate, Today by default — actual collected cash)
+  // Drawer Daily (follows drawerDate, Today by default — excludes unearned Customer Advances)
   const dayBookings = bookings.filter((b) => extractIsoDate(b.checkIn) === drawerDate);
   const dayConferences = conferenceBookings.filter((c) => extractIsoDate(c.date) === drawerDate);
-  const dayRoomCollected = bookings
-    .filter(
-      (b) =>
-        b.status !== "Cancelled" &&
-        !invoicedBookingIds.has(b.id) &&
-        extractIsoDate(b.advanceDate || b.checkIn) === drawerDate
-    )
-    .reduce((s, b) => s + getBookingCollectedAmount(b), 0);
-  const dayAdvancesCollected = (customerAdvances || [])
-    .filter((a) => extractIsoDate(a.depositDate) === drawerDate)
-    .reduce((s, a) => s + (a.totalAmount || 0), 0);
-  const dayReceiptsCollected = receipts
-    .filter((r) => extractIsoDate(r.payment_date) === drawerDate)
-    .reduce((s, r) => s + (r.amount_received || 0), 0);
-  const daySaunaRevenue = saunaBookings
-    .filter((s) => extractIsoDate(s.date) === drawerDate)
-    .reduce((s, b) => s + getSaunaCollectedAmount(b), 0);
-  const dayPosRevenue = (dailySalesHistory || [])
-    .filter((h) => extractIsoDate(h.date) === drawerDate)
-    .reduce((s, h) => s + (h.totalSales || 0), 0);
-  const dayOtherRevenue = otherRevenues
-    .filter((r) => extractIsoDate(r.date) === drawerDate)
-    .reduce((s, r) => s + (r.amount || 0), 0);
-  const dayConfRevenue = dayConferences.reduce((s, c) => s + getEventCollectedAmount(c), 0);
-  const dayRevenue =
-    dayRoomCollected +
-    dayAdvancesCollected +
-    dayReceiptsCollected +
-    daySaunaRevenue +
-    dayConfRevenue +
-    dayPosRevenue +
-    dayOtherRevenue;
+  const drawerDaySnapshot = useMemo(
+    () => computeFinancialSnapshot(accountingDataset, "today", drawerDate, lang),
+    [accountingDataset, drawerDate, lang]
+  );
+  const dayRevenue = drawerDaySnapshot.cash.collectedRevenues;
   const dayCheckouts = bookings.filter((b) => extractIsoDate(b.checkOut) === drawerDate);
 
-  // Monthly (Current Month — actual collected cash)
+  // Monthly (Current Month — excludes unearned Customer Advances)
   const monthBookings = bookings.filter((b) => (extractIsoDate(b.checkIn) || "").startsWith(thisMonth));
-  const monthRoomCollected = bookings
-    .filter(
-      (b) =>
-        b.status !== "Cancelled" &&
-        !invoicedBookingIds.has(b.id) &&
-        (extractIsoDate(b.advanceDate || b.checkIn) || "").startsWith(thisMonth)
-    )
-    .reduce((s, b) => s + getBookingCollectedAmount(b), 0);
-  const monthAdvancesCollected = (customerAdvances || [])
-    .filter((a) => (extractIsoDate(a.depositDate) || "").startsWith(thisMonth))
-    .reduce((s, a) => s + (a.totalAmount || 0), 0);
-  const monthReceiptsCollected = receipts
-    .filter((r) => (extractIsoDate(r.payment_date) || "").startsWith(thisMonth))
-    .reduce((s, r) => s + (r.amount_received || 0), 0);
-  const monthRevenue = monthRoomCollected + monthAdvancesCollected + monthReceiptsCollected;
-  const monthSaunaRevenue = saunaBookings
-    .filter((s) => (extractIsoDate(s.date) || "").startsWith(thisMonth))
-    .reduce((s, b) => s + getSaunaCollectedAmount(b), 0);
-  const monthConfRevenue = conferenceBookings
-    .filter((c) => (extractIsoDate(c.date) || "").startsWith(thisMonth))
-    .reduce((s, c) => s + getEventCollectedAmount(c), 0);
-  const monthPosRevenue = (dailySalesHistory || [])
-    .filter((h) => (extractIsoDate(h.date) || "").startsWith(thisMonth))
-    .reduce((s, h) => s + (h.totalSales || 0), 0);
-  const monthExpenses = expenses
-    .filter((e) => (extractIsoDate(e.date) || "").startsWith(thisMonth))
-    .reduce((s, e) => s + (e.amount || 0), 0);
-  const monthOtherRevenue = otherRevenues
-    .filter((r) => (extractIsoDate(r.date) || "").startsWith(thisMonth))
-    .reduce((s, r) => s + (r.amount || 0), 0);
-  const monthTotalRevenue =
-    monthRevenue + monthConfRevenue + monthPosRevenue + monthOtherRevenue + monthSaunaRevenue;
-  const monthProfit = monthTotalRevenue - monthExpenses;
+  const thisMonthSnapshot = useMemo(
+    () => computeFinancialSnapshot(accountingDataset, "month", today, lang),
+    [accountingDataset, today, lang]
+  );
+  const monthRevenue = thisMonthSnapshot.cash.roomCash + thisMonthSnapshot.cash.invoiceReceiptsCash;
+  const monthSaunaRevenue = thisMonthSnapshot.cash.saunaCash;
+  const monthConfRevenue = thisMonthSnapshot.cash.conferenceCash;
+  const monthPosRevenue = thisMonthSnapshot.cash.diningPosCash;
+  const monthExpenses = thisMonthSnapshot.cash.totalExpenses;
+  const monthOtherRevenue = thisMonthSnapshot.cash.otherRevenueCash;
+  const monthTotalRevenue = thisMonthSnapshot.cash.collectedRevenues;
+  const monthProfit = thisMonthSnapshot.cash.collectedNetProfit;
 
   // Reception / Overall
   const totalGuests = inHouseGuests.length;
@@ -274,59 +232,45 @@ export default function AdminDashboardPage() {
   const pendingConf = conferenceBookings.filter(b => b.status === "Pending").length;
   const occupancyRate = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0;
 
-  // ── Unified Accounting Engine Snapshot (100% consistent with Finance Hub & Reports) ──
-  const financeSnapshot = useMemo(
-    () =>
-      computeFinancialSnapshot(
-        {
-          bookings,
-          conferenceBookings,
-          saunaBookings,
-          dailySalesHistory,
-          expenses,
-          otherRevenues,
-          customerAdvances,
-          invoices,
-          receipts,
-          roomsData,
-          dayClosures,
-        },
-        period,
-        selectedDate,
-        lang
-      ),
-    [
-      bookings,
-      conferenceBookings,
-      saunaBookings,
-      dailySalesHistory,
-      expenses,
-      otherRevenues,
-      customerAdvances,
-      invoices,
-      receipts,
-      roomsData,
-      dayClosures,
-      period,
-      selectedDate,
-      lang,
-    ]
+  // ── Unified Accounting Engine Comparison (100% identical to Finance Hub & Reports) ──
+  const financeComparison = useMemo(
+    () => computeFinancialComparison(accountingDataset, period, selectedDate, lang),
+    [accountingDataset, period, selectedDate, lang]
+  );
+  const financeSnapshot = financeComparison.current;
+  const prevFinanceSnapshot = financeComparison.previous;
+
+  const pctDelta = (curr: number, prev: number): number | null => {
+    if (prev === 0) return curr === 0 ? 0 : null;
+    return Math.round(((curr - prev) / Math.abs(prev)) * 1000) / 10;
+  };
+  const revenueDeltaPct = pctDelta(
+    financeSnapshot.cash.collectedRevenues,
+    prevFinanceSnapshot.cash.collectedRevenues
+  );
+  const profitDeltaPct = pctDelta(
+    financeSnapshot.cash.collectedNetProfit,
+    prevFinanceSnapshot.cash.collectedNetProfit
   );
 
-  // ── Period Collected Revenue Breakdown ────────────────────────────
+  // ── Period Collected Revenue Breakdown (Matches Finance Hub & Reports 100% — excludes unearned Customer Advances) ──
   const roomCollectedCalc = financeSnapshot.cash.roomCash;
-  const advancesCollectedCalc = financeSnapshot.cash.directAdvancesCash;
   const receiptsCollectedCalc = financeSnapshot.cash.invoiceReceiptsCash;
   const saunaCollectedCalc = financeSnapshot.cash.saunaCash;
   const eventsCollectedCalc = financeSnapshot.cash.conferenceCash;
   const posCollectedCalc = financeSnapshot.cash.diningPosCash;
   const otherCollectedCalc = financeSnapshot.cash.otherRevenueCash;
 
-  const totalRevenueCalc = financeSnapshot.cash.netCashInflow;
+  const totalRevenueCalc = financeSnapshot.cash.collectedRevenues;
+  const totalExpensesCalc = financeSnapshot.cash.totalExpenses;
+  const totalProfitCalc = financeSnapshot.cash.collectedNetProfit;
+  const profitMarginPct =
+    totalRevenueCalc > 0 ? Math.round((totalProfitCalc / totalRevenueCalc) * 100) : 0;
+  const expenseRatioPct =
+    totalRevenueCalc > 0 ? Math.round((totalExpensesCalc / totalRevenueCalc) * 100) : 0;
 
   const revenueStreamBreakdown = [
     { key: "rooms", label: (d as any).roomBookings || "Room Payments", amount: roomCollectedCalc, color: "bg-emerald-500", text: "text-emerald-700" },
-    { key: "advances", label: "Customer Advances", amount: advancesCollectedCalc, color: "bg-indigo-500", text: "text-indigo-700" },
     { key: "invoices", label: "Invoices / Receipts", amount: receiptsCollectedCalc, color: "bg-teal-500", text: "text-teal-700" },
     { key: "pos", label: "Dining & Bar (POS)", amount: posCollectedCalc, color: "bg-orange-500", text: "text-orange-700" },
     { key: "sauna", label: "Sauna & Wellness", amount: saunaCollectedCalc, color: "bg-amber-500", text: "text-amber-700" },
@@ -334,70 +278,50 @@ export default function AdminDashboardPage() {
     { key: "other", label: "Other Revenues", amount: otherCollectedCalc, color: "bg-green-500", text: "text-green-700" },
   ].filter((s) => s.amount > 0);
 
-  const collectedLineItems = financeSnapshot.ledger.inflowEntries.map((row) => ({
-    id: row.id,
-    date: row.date,
-    title: row.description,
-    source: row.stream,
-    ref: row.reference,
-    method: row.paymentMethod,
-    amount: row.amount,
-  }));
+  const collectedLineItems = financeSnapshot.ledger.inflowEntries
+    .filter((row) => row.stream !== "Customer Advances")
+    .map((row) => ({
+      id: row.id,
+      date: row.date,
+      title: row.description,
+      source: row.stream,
+      ref: row.reference,
+      method: row.paymentMethod,
+      amount: row.amount,
+    }));
 
-  // Unpaid / Pending Balances for the active period (NOT counted as collected cash)
-  const unpaidItems = [
-    ...filteredBookings
-      .filter((b) => !invoicedBookingIds.has(b.id) && getBookingUnpaidBalance(b) > 0)
-      .map((b) => ({
-        id: `unpaid-room-${b.id}`,
-        date: extractIsoDate(b.checkIn) || b.checkIn,
-        title: `${b.guestName} (${b.roomType}, ${b.paymentStatus || "Not Yet Paid"})`,
-        ref: b.id,
-        total: b.amount || 0,
-        paid: getBookingCollectedAmount(b),
-        balance: getBookingUnpaidBalance(b),
-      })),
-    ...filteredSaunaBookings
-      .filter((s) => isActiveSaunaSession(s.status) && getSaunaEarnedAmount(s) - getSaunaCollectedAmount(s) > 0)
-      .map((s) => ({
-        id: `unpaid-sauna-${s.id}`,
-        date: extractIsoDate(s.date) || s.date,
-        title: `${s.guestName} (Sauna, ${s.paymentStatus || "Not Yet Paid"})`,
-        ref: s.id,
-        total: getSaunaEarnedAmount(s),
-        paid: getSaunaCollectedAmount(s),
-        balance: getSaunaEarnedAmount(s) - getSaunaCollectedAmount(s),
-      })),
-    ...filteredConfBookings
-      .filter((c) => (c.status === "Confirmed" || c.status === "Completed") && Math.max(0, ((c as any).amount || 0) - getEventCollectedAmount(c)) > 0)
-      .map((c) => ({
-        id: `unpaid-event-${c.id}`,
-        date: extractIsoDate(c.date) || c.date,
-        title: `${c.contactName} (${c.eventType}, ${c.paymentStatus || "Not Yet Paid"})`,
-        ref: c.id,
-        total: (c as any).amount || 0,
-        paid: getEventCollectedAmount(c),
-        balance: Math.max(0, ((c as any).amount || 0) - getEventCollectedAmount(c)),
-      })),
-  ];
-  const totalUnpaidBalance = unpaidItems.reduce((s, item) => s + item.balance, 0);
+  // Accounts Receivable — 100% unified with Finance Hub (Rooms, Invoices, Conferences, Sauna)
+  const unpaidItems = financeSnapshot.receivables.items;
+  const totalUnpaidBalance = financeSnapshot.receivables.totalReceivables;
 
-  const totalExpensesCalc = filteredExpenses.reduce((s, e) => s + (e.amount || 0), 0);
-  const totalProfitCalc = totalRevenueCalc - totalExpensesCalc;
+  const activePeriodBookingsCount =
+    filteredBookings.filter((b) => b.status !== "Cancelled").length +
+    filteredConfBookings.filter((c) => c.status !== "Declined").length +
+    filteredSaunaBookings.filter((s) => s.status !== "Cancelled").length;
 
-  const stats = [
-    { label: (d as any).totalRevenue || "Total Revenue", value: `RWF ${totalRevenueCalc.toLocaleString()}`, icon: DollarSign, color: "text-emerald-600", bg: "bg-emerald-100", href: `/${lang}/dashboard/finance` },
-    { label: (d as any).totalExpenses || "Total Expenses", value: `RWF ${totalExpensesCalc.toLocaleString()}`, icon: TrendingDown, color: "text-red-600", bg: "bg-red-100", href: `/${lang}/dashboard/finance` },
-    { label: (d as any).netProfit || "Net Profit", value: `RWF ${totalProfitCalc.toLocaleString()}`, icon: TrendingUp, color: "text-blue-600", bg: "bg-blue-100", href: `/${lang}/dashboard/finance` },
-    { label: d.inHouseGuests, value: inHouseGuests.length, icon: Users, color: "text-purple-600", bg: "bg-purple-100", href: `/${lang}/dashboard/receptionist` },
-    { label: d.totalBookings, value: filteredBookings.length + filteredSaunaBookings.length, icon: Calendar, color: "text-black", bg: "bg-gray-100", href: `/${lang}/dashboard/bookings` },
-  ];
+  const revenueSourcesLine = [
+    roomCollectedCalc > 0 ? `Bookings ${roomCollectedCalc.toLocaleString()}` : null,
+    posCollectedCalc > 0 ? `POS ${posCollectedCalc.toLocaleString()}` : null,
+    saunaCollectedCalc > 0 ? `Sauna ${saunaCollectedCalc.toLocaleString()}` : null,
+    eventsCollectedCalc > 0 ? `Events ${eventsCollectedCalc.toLocaleString()}` : null,
+    receiptsCollectedCalc > 0 ? `Invoices ${receiptsCollectedCalc.toLocaleString()}` : null,
+    otherCollectedCalc > 0 ? `Other ${otherCollectedCalc.toLocaleString()}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const formatDeltaBadge = (pct: number | null) => {
+    if (pct === null) return "New";
+    if (pct === 0) return "0%";
+    const capped = Math.abs(pct) > 999 ? `${pct > 0 ? "+" : "-"}999%+` : `${pct > 0 ? "+" : ""}${pct}%`;
+    return capped;
+  };
 
   const shortcuts = [
-    { label: d.cashierPosReport, href: `/${lang}/dashboard/cashier`, icon: CreditCard, desc: d.uploadDailyReport },
-    { label: d.receptionistDesk, href: `/${lang}/dashboard/receptionist`, icon: ClipboardList, desc: d.guestCheckIn },
-    { label: "Daily Finance", href: `/${lang}/dashboard/finance`, icon: DollarSign, desc: "Revenue & Expense Tracking" },
+    { label: d.financeHub || "Finance & Accounting Hub", href: `/${lang}/dashboard/finance`, icon: DollarSign, desc: "Revenues, Advances, AR & Night Audit" },
     { label: d.allBookings, href: `/${lang}/dashboard/bookings`, icon: Calendar, desc: d.viewSearchReservations },
+    { label: d.receptionistDesk, href: `/${lang}/dashboard/receptionist`, icon: ClipboardList, desc: d.guestCheckIn },
+    { label: d.cashierPosReport, href: `/${lang}/dashboard/cashier`, icon: CreditCard, desc: d.uploadDailyReport },
   ];
 
   const demoStaff = [
@@ -416,9 +340,13 @@ export default function AdminDashboardPage() {
 
   return (
     <>
-      <div className="mb-4 sm:mb-8 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-6">
+      <div className="mb-4 sm:mb-7 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-6">
         <div>
-          <h1 className="text-2xl sm:text-4xl font-heading font-black text-black leading-tight mb-1">{d.adminOverview}</h1>
+          <h1 className="text-2xl sm:text-4xl font-heading font-black text-black leading-tight mb-1">
+            {currentUser?.role === "manager"
+              ? (lang === "rw" ? "Incamake y'Umuyobozi" : "Manager Overview")
+              : d.adminOverview}
+          </h1>
           <p className="text-gray-500 font-medium text-xs sm:text-base">{d.welcomeBack}. {d.fullControl}</p>
         </div>
 
@@ -446,32 +374,196 @@ export default function AdminDashboardPage() {
         </div>
       </div>
 
-      {/* Active Report Period Indicator */}
+      {/* Active Report Period Indicator + Audit Alerts Toggle (Synced with Finance Hub) */}
       <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 font-bold">
           <CalendarDays size={13} className="text-amber-600" />
           {activeRange.label}
         </span>
         <span className="text-gray-400 font-medium">{activeRange.shortRange}</span>
+        {financeSnapshot.auditAlerts.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowAuditAlerts((prev) => !prev)}
+            className={`ml-auto inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-bold border transition-colors cursor-pointer ${
+              financeSnapshot.auditAlerts.some((a) => a.severity === "critical")
+                ? "bg-red-50 border-red-200 text-red-700 hover:bg-red-100"
+                : "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100"
+            }`}
+          >
+            <ShieldAlert size={13} />
+            <span>
+              {financeSnapshot.auditAlerts.length} Audit Alert{financeSnapshot.auditAlerts.length === 1 ? "" : "s"}
+            </span>
+          </button>
+        )}
       </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6 mb-6 sm:mb-8">
-        {stats.map((stat, i) => (
-          <motion.div key={i} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.08 }}>
-            <Link href={stat.href} className="block bg-white p-4 sm:p-6 rounded-2xl sm:rounded-3xl border-2 border-gray-100 shadow-[0_10px_30px_rgba(0,0,0,0.03)] hover:border-gold hover:shadow-[0_10px_30px_rgba(251,191,36,0.1)] transition-all h-full">
-              <div className="flex items-center gap-3.5 sm:gap-5">
-                <div className={`p-3 sm:p-4 rounded-xl sm:rounded-2xl ${stat.bg} ${stat.color} shadow-inner shrink-0`}>
-                  <stat.icon size={22} className="sm:w-7 sm:h-7" strokeWidth={2.5} />
-                </div>
-                <div>
-                  <p className="text-[11px] sm:text-sm text-gray-500 font-bold uppercase tracking-widest mb-0.5">{stat.label}</p>
-                  <p className="text-xl sm:text-3xl font-black text-black leading-tight">{stat.value}</p>
-                </div>
+      {showAuditAlerts && financeSnapshot.auditAlerts.length > 0 && (
+        <div className="mb-5 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+          {financeSnapshot.auditAlerts.map((alert) => (
+            <Link
+              key={alert.id}
+              href={`/${lang}/dashboard/finance`}
+              className={`flex items-start justify-between gap-3 p-3.5 rounded-2xl border text-xs transition-colors ${
+                alert.severity === "critical"
+                  ? "bg-red-50/80 border-red-200 text-red-900 hover:bg-red-50"
+                  : alert.severity === "warning"
+                  ? "bg-amber-50/80 border-amber-200 text-amber-900 hover:bg-amber-50"
+                  : "bg-blue-50/80 border-blue-200 text-blue-900 hover:bg-blue-50"
+              }`}
+            >
+              <div>
+                <p className="font-black">{alert.title}</p>
+                <p className="opacity-80 mt-0.5">{alert.detail}</p>
               </div>
+              <span className="font-black underline shrink-0">Review →</span>
             </Link>
-          </motion.div>
-        ))}
+          ))}
+        </div>
+      )}
+
+      {/* 3 Primary Financial Cards — 100% Identical to Finance & Accounting Hub */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-5 mb-4 sm:mb-5">
+        {/* 1. Revenues */}
+        <Link
+          href={`/${lang}/dashboard/finance`}
+          className="block bg-black text-white rounded-2xl sm:rounded-3xl p-5 sm:p-6 border border-black hover:border-gold transition-colors shadow-sm"
+        >
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="text-[11px] font-black uppercase tracking-widest text-gold">
+              {lang === "rw" ? "Amafaranga Yinjiye" : "Revenues"}
+            </span>
+            <span
+              className={`text-[11px] font-black px-2 py-0.5 rounded-full ${
+                revenueDeltaPct === null || revenueDeltaPct >= 0
+                  ? "bg-emerald-500/20 text-emerald-300"
+                  : "bg-red-500/20 text-red-300"
+              }`}
+            >
+              {formatDeltaBadge(revenueDeltaPct)}
+            </span>
+          </div>
+          <p className="text-2xl sm:text-3xl font-heading font-black tracking-tight tabular-nums">
+            RWF {totalRevenueCalc.toLocaleString()}
+          </p>
+          <p className="text-[11px] text-gray-400 font-medium mt-2 truncate">
+            {revenueSourcesLine || (lang === "rw" ? "Nta mafaranga yinjiye muri iki gihe" : "Collected operating cash (excl. advances)")}
+          </p>
+        </Link>
+
+        {/* 2. Expenses */}
+        <Link
+          href={`/${lang}/dashboard/finance`}
+          className="block bg-white rounded-2xl sm:rounded-3xl p-5 sm:p-6 border-2 border-gray-100 hover:border-red-300 transition-colors shadow-xs"
+        >
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="text-[11px] font-black uppercase tracking-widest text-gray-500">
+              {lang === "rw" ? "Amafaranga Yasohotse" : "Expenses"}
+            </span>
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
+              {financeSnapshot.ledger.expenseEntries.length} voucher{financeSnapshot.ledger.expenseEntries.length === 1 ? "" : "s"}
+            </span>
+          </div>
+          <p className="text-2xl sm:text-3xl font-heading font-black tracking-tight text-red-600 tabular-nums">
+            -RWF {totalExpensesCalc.toLocaleString()}
+          </p>
+          <p className="text-[11px] text-gray-500 font-medium mt-2">
+            {expenseRatioPct}% expense ratio · Operating costs
+          </p>
+        </Link>
+
+        {/* 3. Net Profit */}
+        <Link
+          href={`/${lang}/dashboard/finance`}
+          className={`block bg-white rounded-2xl sm:rounded-3xl p-5 sm:p-6 border-2 transition-colors shadow-xs ${
+            totalProfitCalc >= 0 ? "border-gold/60 hover:border-gold" : "border-red-300 hover:border-red-400"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="text-[11px] font-black uppercase tracking-widest text-amber-800">
+              {lang === "rw" ? "Inyungu Nyakuri" : "Net Profit"}
+            </span>
+            <span
+              className={`text-[11px] font-black px-2 py-0.5 rounded-full ${
+                profitDeltaPct === null || profitDeltaPct >= 0
+                  ? "bg-emerald-50 text-emerald-700"
+                  : "bg-red-50 text-red-700"
+              }`}
+            >
+              {formatDeltaBadge(profitDeltaPct)}
+            </span>
+          </div>
+          <p
+            className={`text-2xl sm:text-3xl font-heading font-black tracking-tight tabular-nums ${
+              totalProfitCalc >= 0 ? "text-black" : "text-red-600"
+            }`}
+          >
+            {totalProfitCalc < 0 ? "-" : ""}RWF {Math.abs(totalProfitCalc).toLocaleString()}
+          </p>
+          <p className="text-[11px] text-gray-500 font-medium mt-2">
+            {profitMarginPct}% margin · Revenues minus Expenses
+          </p>
+        </Link>
+      </div>
+
+      {/* Compact Operational Strip (Guests, Bookings, Receivables AR, Advances Held) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 mb-6 sm:mb-8">
+        <Link
+          href={`/${lang}/dashboard/receptionist`}
+          className="flex items-center justify-between gap-2 bg-white px-4 py-3 rounded-2xl border border-gray-200 hover:border-gold transition-colors"
+        >
+          <div className="min-w-0">
+            <p className="text-[10px] font-black uppercase tracking-wider text-gray-400">{d.inHouseGuests}</p>
+            <p className="text-lg font-black text-black leading-tight">{inHouseGuests.length}</p>
+            <p className="text-[10px] text-gray-500 font-semibold">{occupancyRate}% occupancy ({occupiedRooms}/{totalRooms})</p>
+          </div>
+          <Users size={18} className="text-purple-600 shrink-0" />
+        </Link>
+
+        <Link
+          href={`/${lang}/dashboard/bookings`}
+          className="flex items-center justify-between gap-2 bg-white px-4 py-3 rounded-2xl border border-gray-200 hover:border-gold transition-colors"
+        >
+          <div className="min-w-0">
+            <p className="text-[10px] font-black uppercase tracking-wider text-gray-400">{d.totalBookings}</p>
+            <p className="text-lg font-black text-black leading-tight">{activePeriodBookingsCount}</p>
+            <p className="text-[10px] text-gray-500 font-semibold">Rooms · Events · Sauna</p>
+          </div>
+          <Calendar size={18} className="text-black shrink-0" />
+        </Link>
+
+        <Link
+          href={`/${lang}/dashboard/finance`}
+          className="flex items-center justify-between gap-2 bg-white px-4 py-3 rounded-2xl border border-gray-200 hover:border-amber-400 transition-colors"
+        >
+          <div className="min-w-0">
+            <p className="text-[10px] font-black uppercase tracking-wider text-gray-400">Receivables (AR)</p>
+            <p className="text-base sm:text-lg font-black text-amber-800 leading-tight tabular-nums">
+              RWF {totalUnpaidBalance.toLocaleString()}
+            </p>
+            <p className="text-[10px] text-gray-500 font-semibold">
+              {unpaidItems.length} open account{unpaidItems.length === 1 ? "" : "s"}
+            </p>
+          </div>
+          <AlertCircle size={18} className="text-amber-600 shrink-0" />
+        </Link>
+
+        <Link
+          href={`/${lang}/dashboard/finance`}
+          className="flex items-center justify-between gap-2 bg-white px-4 py-3 rounded-2xl border border-gray-200 hover:border-amber-400 transition-colors"
+        >
+          <div className="min-w-0">
+            <p className="text-[10px] font-black uppercase tracking-wider text-gray-400">Advances Held</p>
+            <p className="text-base sm:text-lg font-black text-black leading-tight tabular-nums">
+              RWF {financeSnapshot.advances.directAdvancesHeld.toLocaleString()}
+            </p>
+            <p className="text-[10px] text-gray-500 font-semibold">
+              {financeSnapshot.advances.activeDirectCount} active deposit{financeSnapshot.advances.activeDirectCount === 1 ? "" : "s"}
+            </p>
+          </div>
+          <Wallet size={18} className="text-gold shrink-0" />
+        </Link>
       </div>
 
       {/* Pending Bookings Hub (Rooms, Conference, Sauna from Bookings) */}
@@ -550,36 +642,54 @@ export default function AdminDashboardPage() {
               <div>
                 <h3 className="text-sm sm:text-base font-black text-amber-900">
                   {lang === "rw"
-                    ? "Ideni / Ibitarishyurwa (Ntibibaze mu Nyungu)"
-                    : "Unpaid / Pending Balances (Excluded from Collected Revenue)"}
+                    ? "Ideni / Ibitarishyurwa (Accounts Receivable)"
+                    : "Accounts Receivable — Unpaid Balances (Synced with Accounting)"}
                 </h3>
                 <p className="text-xs text-amber-800/80 font-medium">
                   {lang === "rw"
-                    ? "Amafaranga ategerejwe ku byumba, sauna cyangwa ibirori byemejwe muri iki gihe."
-                    : "Outstanding balances on confirmed bookings, sauna sessions, or events in this period."}
+                    ? "Amafaranga ategerejwe ku byumba, inyemezabuguzi, sauna n'ibirori (ntibibaze mu nyungu)."
+                    : "All open room, invoice, event & sauna balances across the hotel (excluded from Collected Revenues)."}
                 </p>
               </div>
-              <span className="text-sm font-black text-amber-900 bg-amber-100 border border-amber-300 px-3 py-1 rounded-xl self-start sm:self-auto">
+              <span className="text-sm font-black text-amber-900 bg-amber-100 border border-amber-300 px-3 py-1 rounded-xl self-start sm:self-auto tabular-nums">
                 RWF {totalUnpaidBalance.toLocaleString()}
               </span>
             </div>
             <div className="space-y-2">
-              {unpaidItems.map((u) => (
+              {unpaidItems.slice(0, 8).map((u) => (
                 <div
                   key={u.id}
                   className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 bg-white/80 border border-amber-200/80 rounded-xl px-4 py-2.5 text-xs"
                 >
                   <div>
-                    <p className="font-bold text-black">{u.title}</p>
+                    <p className="font-bold text-black">
+                      {u.guestOrClient}
+                      <span className="ml-2 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
+                        {u.source}
+                      </span>
+                      {u.daysOverdue > 0 && (
+                        <span className="ml-1.5 text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-red-100 text-red-700">
+                          {u.daysOverdue}d overdue
+                        </span>
+                      )}
+                    </p>
                     <p className="text-[11px] text-gray-500">
-                      {u.date} · {u.ref} · Total: RWF {u.total.toLocaleString()} · Paid: RWF {u.paid.toLocaleString()}
+                      Due {u.dueDate} · {u.reference} · Total: RWF {u.totalAmount.toLocaleString()} · Paid: RWF {u.paidAmount.toLocaleString()}
                     </p>
                   </div>
-                  <span className="font-black text-amber-800 shrink-0">
-                    Due: RWF {u.balance.toLocaleString()}
+                  <span className="font-black text-amber-800 shrink-0 tabular-nums">
+                    Due: RWF {u.balanceDue.toLocaleString()}
                   </span>
                 </div>
               ))}
+              {unpaidItems.length > 8 && (
+                <Link
+                  href={`/${lang}/dashboard/finance`}
+                  className="inline-block text-xs font-black text-amber-900 hover:underline pt-1"
+                >
+                  View all {unpaidItems.length} open receivables in Finance Hub →
+                </Link>
+              )}
             </div>
           </div>
         )}

@@ -6,8 +6,11 @@ import { BedDouble, CheckCircle, Users, Calendar, CalendarDays, LogOut, Clipboar
 import EmailPaginationBar, { paginateSlice } from "@/components/EmailPaginationBar";
 import PendingBookingsHub from "@/components/PendingBookingsHub";
 import { useHotel, SaunaBooking, DEFAULT_SAUNA_PRICE, Booking, ConferenceBooking } from "@/context/HotelContext";
+import { useFinance } from "@/context/FinanceContext";
 import { useLanguage } from "@/context/LanguageContext";
+import { computeFinancialSnapshot } from "@/lib/accountingEngine";
 import { ROOM_CATEGORIES, getCategoryPriceStatus, roomMatchesCategory } from "@/lib/roomCategories";
+import { findBookingForInHouseGuest, findExistingBookingForCheckIn } from "@/lib/dueBookings";
 import { getSaunaEarnedAmount, isActiveSaunaSession } from "@/lib/financeCalculations";
 import {
   ReportPeriod,
@@ -61,7 +64,11 @@ export default function ReceptionistDashboardPage() {
     updateRoomStatus,
     dailySalesHistory,
     customerAdvances,
+    expenses,
+    otherRevenues,
+    dayClosures,
   } = useHotel();
+  const { invoices, receipts } = useFinance();
   const { lang, dict } = useLanguage();
   const d = dict.dashboard as any;
 
@@ -75,7 +82,7 @@ export default function ReceptionistDashboardPage() {
   const [linkedBookingId, setLinkedBookingId] = useState<string>("");
   const [formStatus, setFormStatus] = useState<"idle" | "submitting" | "success">("idle");
   const [saunaDeskPage, setSaunaDeskPage] = useState(1);
-  const [insightsDate, setInsightsDate] = useState(new Date().toISOString().split("T")[0]);
+  const [insightsDate, setInsightsDate] = useState(() => getTodayIso());
 
   // Pending Room Booking Fix Price / Room Assignment Modal State
   const [fixingRoomBooking, setFixingRoomBooking] = useState<Booking | null>(null);
@@ -275,6 +282,18 @@ export default function ReceptionistDashboardPage() {
     setFormStatus("submitting");
     setTimeout(() => {
       const selectedRoom = roomsData.find(r => r.id === form.roomAssigned);
+      const existingBooking = findExistingBookingForCheckIn(
+        {
+          fullName: form.fullName,
+          phone: form.phone,
+          checkIn: form.checkIn,
+          checkOut: form.checkOut,
+          linkedBookingId,
+        },
+        bookings,
+        inHouseGuests
+      );
+      let resolvedBookingId: string | undefined = existingBooking?.id;
       if (selectedRoom) {
         const roomPrice = currentFormRoomPrice;
         const days = currentFormDays;
@@ -288,10 +307,7 @@ export default function ReceptionistDashboardPage() {
             ? "Partially Paid"
             : "Not Yet Paid";
         const todayStr = new Date().toISOString().split("T")[0];
-        const existingBooking = linkedBookingId
-          ? bookings.find((b) => b.id === linkedBookingId)
-          : undefined;
-        
+
         if (existingBooking) {
           updateBooking(existingBooking.id, {
             status: "Confirmed",
@@ -309,7 +325,7 @@ export default function ReceptionistDashboardPage() {
             checkOut: form.checkOut
           });
         } else {
-          addBooking({
+          const created = addBooking({
             guestName: form.fullName,
             phone: form.phone,
             roomType: selectedRoom.type,
@@ -325,9 +341,14 @@ export default function ReceptionistDashboardPage() {
             advanceDate: form.checkIn || todayStr,
             status: "Confirmed",
           });
+          resolvedBookingId = created.id;
         }
       }
-      addInHouseGuest({ ...form, guestCount: parseInt(form.guestCount) || 1 });
+      addInHouseGuest({
+        ...form,
+        guestCount: parseInt(form.guestCount) || 1,
+        bookingId: resolvedBookingId,
+      });
       setLinkedBookingId("");
       setForm({ fullName: "", idNumber: "", phone: "", nationality: "", roomAssigned: "", guestCount: "1", checkIn: "", checkOut: "", discount: "0", customRate: "", amountPaid: "", paymentMethod: "Cash" });
       setFormStatus("success");
@@ -747,6 +768,11 @@ export default function ReceptionistDashboardPage() {
                       <td className="px-6 py-5 whitespace-nowrap">
                         <p className="font-bold text-black">{guest.fullName}</p>
                         <p className="text-xs text-gray-400 font-medium">{guest.idNumber}</p>
+                        {guest.bookingId && (
+                          <span className="mt-1 mr-1 inline-block px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-black">
+                            {guest.bookingId}
+                          </span>
+                        )}
                         {(() => {
                           const guestCredit = (customerAdvances || [])
                             .filter(
@@ -773,7 +799,10 @@ export default function ReceptionistDashboardPage() {
                       <td className="px-6 py-5 text-gray-600 font-medium whitespace-nowrap">{guest.nationality}</td>
                       <td className="px-6 py-5 whitespace-nowrap">
                         {(() => {
-                          const gb = bookings.find(b => b.status === "Confirmed" && b.guestName.toLowerCase().trim() === guest.fullName.toLowerCase().trim());
+                          const gb =
+                            (guest.bookingId
+                              ? bookings.find((b) => b.id === guest.bookingId)
+                              : undefined) || findBookingForInHouseGuest(guest, bookings);
                           if (!gb) return <span className="text-gray-400 text-xs">No Booking</span>;
                           return (
                             <div className="flex flex-col gap-1">
@@ -791,7 +820,11 @@ export default function ReceptionistDashboardPage() {
                                   } else {
                                     newAdvance = 0;
                                   }
-                                  updateBooking(gb.id, { paymentStatus: newStatus, advancePaid: newAdvance });
+                                  updateBooking(gb.id, {
+                                    paymentStatus: newStatus,
+                                    advancePaid: newAdvance,
+                                    advanceDate: newAdvance > 0 ? getTodayIso() : "",
+                                  });
                                 }}
                                 className={`text-xs font-bold px-2 py-1 rounded-lg border cursor-pointer outline-none ${
                                   gb.paymentStatus === 'Full Paid' || !gb.paymentStatus ? 'bg-green-100 text-green-700 border-green-200' :
@@ -812,7 +845,11 @@ export default function ReceptionistDashboardPage() {
                         {guest.checkIn} <span className="text-gray-300 mx-1">&rarr;</span> {guest.checkOut}
                       </td>
                       <td className="px-6 py-5 text-right whitespace-nowrap">
-                        <button onClick={() => checkOutGuest(guest.id)} className="flex items-center gap-2 ml-auto px-4 py-2 bg-black hover:bg-red-600 text-white rounded-xl font-bold text-xs transition-colors shadow-sm">
+                        <button
+                          onClick={() => checkOutGuest(guest.id)}
+                          title="Check out guest & mark booking Completed"
+                          className="flex items-center gap-2 ml-auto px-4 py-2 bg-black hover:bg-red-600 text-white rounded-xl font-bold text-xs transition-colors shadow-sm cursor-pointer"
+                        >
                           <LogOut size={14} /> {d.checkOut}
                         </button>
                       </td>
@@ -1056,8 +1093,24 @@ export default function ReceptionistDashboardPage() {
         const pSauna = saunaBookings.filter(
           (s) => isActiveSaunaSession(s.status) && isDateInPeriod(s.date, reportPeriod, reportDate)
         );
-        const pPos = (dailySalesHistory || []).filter((h) =>
-          isDateInPeriod(h.date, reportPeriod, reportDate)
+
+        const pSnapshot = computeFinancialSnapshot(
+          {
+            bookings,
+            conferenceBookings,
+            saunaBookings,
+            dailySalesHistory,
+            expenses,
+            otherRevenues,
+            customerAdvances,
+            invoices,
+            receipts,
+            roomsData,
+            dayClosures,
+          },
+          reportPeriod,
+          reportDate,
+          lang
         );
 
         const pCheckedOutRooms = pBookings.filter(isCheckedOutRoomBooking);
@@ -1066,11 +1119,11 @@ export default function ReceptionistDashboardPage() {
           0
         );
 
-        const roomAmt = pBookings.reduce((s, b) => s + (b.amount || 0), 0);
-        const eventsAmt = pEvents.reduce((s, c) => s + (Number(c.amount) || 0), 0);
-        const saunaAmt = pSauna.reduce((s, b) => s + getSaunaEarnedAmount(b), 0);
-        const posAmt = pPos.reduce((s, h) => s + (h.totalSales || 0), 0);
-        const totalAmt = roomAmt + eventsAmt + saunaAmt + posAmt;
+        const roomAmt = pSnapshot.cash.roomCash;
+        const eventsAmt = pSnapshot.cash.conferenceCash;
+        const saunaAmt = pSnapshot.cash.saunaCash;
+        const posAmt = pSnapshot.cash.diningPosCash;
+        const totalAmt = pSnapshot.cash.collectedRevenues;
         const guestsTotal = pCheckedOutGuests;
 
         return (

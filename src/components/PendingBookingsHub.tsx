@@ -13,6 +13,8 @@ import {
   Clock,
   Users,
   Phone,
+  Mail,
+  MessageSquare,
 } from "lucide-react";
 import {
   useHotel,
@@ -186,9 +188,22 @@ export default function PendingBookingsHub({
                             {b.id}
                           </span>
                           {b.phone && (
-                            <span className="inline-flex items-center gap-1">
+                            <a
+                              href={`tel:${b.phone.replace(/\s+/g, "")}`}
+                              className="inline-flex items-center gap-1 hover:text-black hover:underline"
+                            >
                               <Phone size={10} /> {b.phone}
-                            </span>
+                            </a>
+                          )}
+                          {b.email && (
+                            <a
+                              href={`mailto:${b.email}`}
+                              className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-800 hover:underline max-w-[180px] truncate"
+                              title={b.email}
+                            >
+                              <Mail size={10} className="shrink-0" />
+                              <span className="truncate">{b.email}</span>
+                            </a>
                           )}
                         </div>
                       </div>
@@ -210,11 +225,22 @@ export default function PendingBookingsHub({
                     <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-gray-600 font-medium bg-gray-50 px-2.5 py-1.5 rounded-xl">
                       <span className="font-bold text-gray-800">
                         {b.numberOfRooms || 1} × {b.roomType}
+                        {b.guestCount ? ` · ${b.guestCount}p` : ""}
                       </span>
                       <span className="text-[11px] text-gray-500">
                         {b.checkIn} → {b.checkOut} ({b.days || 1}d)
                       </span>
                     </div>
+
+                    {b.specialRequests && (
+                      <p
+                        className="flex items-center gap-1 text-[11px] text-amber-800 italic truncate"
+                        title={b.specialRequests}
+                      >
+                        <MessageSquare size={11} className="shrink-0" />
+                        <span className="truncate">{b.specialRequests}</span>
+                      </p>
+                    )}
 
                     <div className="flex items-center justify-between gap-2 pt-0.5">
                       {onConfirmRoom ? (
@@ -340,9 +366,12 @@ export default function PendingBookingsHub({
                           {cb.id}
                         </span>
                         {cb.phone && (
-                          <span className="inline-flex items-center gap-1">
+                          <a
+                            href={`tel:${cb.phone.replace(/\s+/g, "")}`}
+                            className="inline-flex items-center gap-1 hover:text-black hover:underline"
+                          >
                             <Phone size={10} /> {cb.phone}
-                          </span>
+                          </a>
                         )}
                       </div>
                     </div>
@@ -509,9 +538,12 @@ export default function PendingBookingsHub({
                           {s.id}
                         </span>
                         {s.phone && (
-                          <span className="inline-flex items-center gap-1">
+                          <a
+                            href={`tel:${s.phone.replace(/\s+/g, "")}`}
+                            className="inline-flex items-center gap-1 hover:text-black hover:underline"
+                          >
                             <Phone size={10} /> {s.phone}
-                          </span>
+                          </a>
                         )}
                       </div>
                     </div>

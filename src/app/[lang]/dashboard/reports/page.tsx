@@ -95,22 +95,21 @@ export default function ReportsDashboardPage() {
   );
 
   const roomRev = snapshot.cash.roomCash;
-  const advancesRev = snapshot.cash.directAdvancesCash;
   const conferenceRev = snapshot.cash.conferenceCash;
   const saunaRev = snapshot.cash.saunaCash;
   const diningRev = snapshot.cash.diningPosCash;
   const invoiceRev = snapshot.cash.invoiceReceiptsCash;
   const otherRev = snapshot.cash.otherRevenueCash;
 
-  const grossRevenue = snapshot.cash.netCashInflow;
+  // Matches Finance Hub Revenues 100% (operating money collected, excluding unearned Customer Advances)
+  const grossRevenue = snapshot.cash.collectedRevenues;
   const filteredExpenses = snapshot.ledger.expenseEntries;
   const totalExpenses = snapshot.cash.totalExpenses;
-  const netProfit = snapshot.cash.netCashFlow;
+  const netProfit = snapshot.cash.collectedNetProfit;
 
   // Revenue Breakdown Array
   const revenueSources = [
     { label: d.roomBookings, value: roomRev, color: "bg-blue-500", text: "text-blue-600" },
-    { label: "Customer Advance Deposits", value: advancesRev, color: "bg-indigo-500", text: "text-indigo-600" },
     { label: "Conference & Events", value: conferenceRev, color: "bg-purple-500", text: "text-purple-600" },
     { label: "Sauna & Wellness", value: saunaRev, color: "bg-amber-500", text: "text-amber-600" },
     { label: d.diningPos, value: diningRev, color: "bg-orange-500", text: "text-orange-600" },
@@ -127,8 +126,9 @@ export default function ReportsDashboardPage() {
   const profitMarginPct =
     grossRevenue > 0 ? ((netProfit / grossRevenue) * 100).toFixed(1) : "0.0";
 
-  // Detailed line-item revenue ledger directly from the unified accounting engine
+  // Detailed line-item revenue ledger (excluding unearned customer advance deposits to match Gross Revenue)
   const detailedRevenueRows = snapshot.ledger.inflowEntries
+    .filter((row) => row.stream !== "Customer Advances")
     .map((row) => ({
       date: row.date,
       stream: row.stream,
@@ -186,22 +186,48 @@ export default function ReportsDashboardPage() {
         </div>
       </div>
 
-      {/* KPI Net Summary Snapshot */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-12">
-        <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="bg-white p-6 rounded-3xl border-2 border-gray-100 shadow-[0_10px_30px_rgba(0,0,0,0.03)] border-l-8 border-l-green-500">
-          <p className="text-xs text-gray-500 font-bold uppercase tracking-widest mb-1">{d.grossRevenue}</p>
-          <h2 className="text-4xl font-black text-black">RWF {grossRevenue.toLocaleString()}</h2>
-        </motion.div>
-        
-        <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className="bg-white p-6 rounded-3xl border-2 border-gray-100 shadow-[0_10px_30px_rgba(0,0,0,0.03)] border-l-8 border-l-red-500">
-          <p className="text-xs text-gray-500 font-bold uppercase tracking-widest mb-1">{d.totalExpenses}</p>
-          <h2 className="text-4xl font-black text-black">-RWF {totalExpenses.toLocaleString()}</h2>
-        </motion.div>
+      {/* 3 Primary Financial Cards — 100% Identical to Finance Hub & Admin/Manager */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6 mb-10">
+        <div className="bg-black text-white p-5 sm:p-6 rounded-2xl sm:rounded-3xl border border-black shadow-sm">
+          <p className="text-[11px] text-gold font-black uppercase tracking-widest mb-1.5">
+            {d.grossRevenue || "Revenues"}
+          </p>
+          <h2 className="text-2xl sm:text-3xl font-heading font-black tabular-nums">
+            RWF {grossRevenue.toLocaleString()}
+          </h2>
+          <p className="text-[11px] text-gray-400 font-medium mt-2">
+            Collected operating cash (incl. bookings, excl. advances)
+          </p>
+        </div>
 
-        <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }} className={`p-6 rounded-3xl border-2 border-gray-100 shadow-[0_10px_30px_rgba(0,0,0,0.03)] border-l-8 ${netProfit >= 0 ? 'border-l-gold' : 'border-l-red-600'}`}>
-          <p className="text-xs text-gray-500 font-bold uppercase tracking-widest mb-1">{d.netProfit || "Net Profit"}</p>
-          <h2 className={`text-4xl font-black ${netProfit >= 0 ? 'text-gold' : 'text-red-600'}`}>RWF {netProfit.toLocaleString()}</h2>
-        </motion.div>
+        <div className="bg-white p-5 sm:p-6 rounded-2xl sm:rounded-3xl border-2 border-gray-100 shadow-xs">
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <p className="text-[11px] text-gray-500 font-black uppercase tracking-widest">
+              {d.totalExpenses || "Expenses"}
+            </p>
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
+              {sortedExpenses.length} voucher{sortedExpenses.length === 1 ? "" : "s"}
+            </span>
+          </div>
+          <h2 className="text-2xl sm:text-3xl font-heading font-black text-red-600 tabular-nums">
+            -RWF {totalExpenses.toLocaleString()}
+          </h2>
+          <p className="text-[11px] text-gray-500 font-medium mt-2">
+            {grossRevenue > 0 ? Math.round((totalExpenses / grossRevenue) * 100) : 0}% expense ratio · Operating costs
+          </p>
+        </div>
+
+        <div className={`bg-white p-5 sm:p-6 rounded-2xl sm:rounded-3xl border-2 shadow-xs ${netProfit >= 0 ? "border-gold/60" : "border-red-300"}`}>
+          <p className="text-[11px] text-amber-800 font-black uppercase tracking-widest mb-1.5">
+            {d.netProfit || "Net Profit"}
+          </p>
+          <h2 className={`text-2xl sm:text-3xl font-heading font-black tabular-nums ${netProfit >= 0 ? "text-black" : "text-red-600"}`}>
+            {netProfit < 0 ? "-" : ""}RWF {Math.abs(netProfit).toLocaleString()}
+          </h2>
+          <p className="text-[11px] text-gray-500 font-medium mt-2">
+            {profitMarginPct}% margin · Revenues minus Expenses
+          </p>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-10 page-break-inside-avoid">

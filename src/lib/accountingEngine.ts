@@ -238,6 +238,8 @@ export interface FinancialSnapshot {
     diningPosCash: number;
     invoiceReceiptsCash: number;
     otherRevenueCash: number;
+    collectedRevenues: number; // Operating money collected (Rooms + POS + Sauna + Events + Invoices + Other, excluding Advances)
+    collectedNetProfit: number; // collectedRevenues - totalExpenses
     grossCashInflow: number;
     refundsOutflow: number;
     netCashInflow: number;
@@ -730,14 +732,15 @@ export function computeFinancialSnapshot(
     }
   }
 
-  const grossCashInflow =
+  const collectedRevenues =
     roomCash +
-    directAdvancesCash +
     saunaCash +
     conferenceCash +
     diningPosCash +
     invoiceReceiptsCash +
     otherRevenueCash;
+
+  const grossCashInflow = collectedRevenues + directAdvancesCash;
   const netCashInflow = Math.max(0, grossCashInflow - refundsOutflow);
 
   // ── 2. OPERATING EXPENSES IN PERIOD ────────────────────────────────────
@@ -766,6 +769,7 @@ export function computeFinancialSnapshot(
     .sort((a, b) => b.amount - a.amount);
 
   const netCashFlow = netCashInflow - totalExpenses;
+  const collectedNetProfit = collectedRevenues - totalExpenses;
 
   // ── 3. USALI EARNED OPERATIONAL REVENUE (ACCRUAL) & HOSPITALITY KPIs ──
   let roomsEarnedExact = 0;
@@ -1157,6 +1161,8 @@ export function computeFinancialSnapshot(
       diningPosCash,
       invoiceReceiptsCash,
       otherRevenueCash,
+      collectedRevenues,
+      collectedNetProfit,
       grossCashInflow,
       refundsOutflow,
       netCashInflow,

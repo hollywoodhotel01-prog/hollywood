@@ -1,9 +1,11 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useFinance } from "@/context/FinanceContext";
+import { useHotel } from "@/context/HotelContext";
 import { Invoice, PaymentMethod, Receipt } from "@/types/finance";
 import { formatCurrency, generateTxnReference } from "@/lib/financeCalculations";
+import { extractIsoDate, getTodayIso } from "@/lib/dateFilters";
 import {
   X,
   CreditCard,
@@ -13,8 +15,8 @@ import {
   DollarSign,
   FileCheck,
   AlertCircle,
+  Wallet,
 } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
 
 interface ReceiptModalProps {
   isOpen: boolean;
@@ -30,19 +32,61 @@ export default function ReceiptModal({
   onReceiptGenerated,
 }: ReceiptModalProps) {
   const { invoices, recordPayment } = useFinance();
+  const { customerAdvances, recordAdvanceConsumption } = useHotel();
 
   const [selectedInvoiceNumber, setSelectedInvoiceNumber] = useState<string>("");
   const [amountReceived, setAmountReceived] = useState<string>("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("MOBILE_MONEY");
+  const [selectedAdvanceId, setSelectedAdvanceId] = useState<string>("");
   const [transactionRef, setTransactionRef] = useState<string>("");
   const [paymentDate, setPaymentDate] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string>("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Active invoice details
   const activeInvoice =
     targetInvoice ||
     invoices.find((inv) => inv.invoice_number === selectedInvoiceNumber);
+
+  // All active customer advances with remaining credit > 0 (matching customer sorted first)
+  const activeAdvances = useMemo(() => {
+    const customerLower = (activeInvoice?.customer?.name || "").trim().toLowerCase();
+    return (customerAdvances || [])
+      .map((a) => {
+        const remaining =
+          a.balanceRemaining !== undefined
+            ? Math.max(0, a.balanceRemaining)
+            : Math.max(0, (a.totalAmount || 0) - (a.consumedAmount || 0) - (a.refundedAmount || 0));
+        return { ...a, remaining };
+      })
+      .filter((a) => a.status === "Active" && a.remaining > 0)
+      .sort((a, b) => {
+        const aMatch =
+          customerLower && a.guestName.trim().toLowerCase().includes(customerLower) ? 1 : 0;
+        const bMatch =
+          customerLower && b.guestName.trim().toLowerCase().includes(customerLower) ? 1 : 0;
+        if (aMatch !== bMatch) return bMatch - aMatch;
+        return b.remaining - a.remaining;
+      });
+  }, [customerAdvances, activeInvoice]);
+
+  const matchingCustomerAdvance = useMemo(() => {
+    const customerLower = (activeInvoice?.customer?.name || "").trim().toLowerCase();
+    if (!customerLower) return null;
+    return (
+      activeAdvances.find(
+        (a) =>
+          a.guestName.trim().toLowerCase().includes(customerLower) ||
+          customerLower.includes(a.guestName.trim().toLowerCase())
+      ) || null
+    );
+  }, [activeAdvances, activeInvoice]);
+
+  const selectedAdvance = useMemo(
+    () => activeAdvances.find((a) => a.id === selectedAdvanceId) || null,
+    [activeAdvances, selectedAdvanceId]
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -66,28 +110,75 @@ export default function ReceiptModal({
       const now = new Date();
       const formattedDate = now.toISOString().replace("T", " ").substring(0, 19);
       setPaymentDate(formattedDate);
+      setPaymentMethod("MOBILE_MONEY");
+      setSelectedAdvanceId("");
       setTransactionRef(generateTxnReference("MOBILE_MONEY"));
+      setNotes("");
       setErrorMsg("");
+      setIsSubmitting(false);
     });
   }, [targetInvoice, isOpen, invoices]);
 
   // Update transaction reference suggestion when payment method changes
   const handleMethodChange = (newMethod: PaymentMethod) => {
     setPaymentMethod(newMethod);
-    setTransactionRef(generateTxnReference(newMethod));
+    setErrorMsg("");
+    if (newMethod === "ADVANCE_CREDIT") {
+      const preferred = matchingCustomerAdvance || activeAdvances[0] || null;
+      if (preferred) {
+        setSelectedAdvanceId(preferred.id);
+        setTransactionRef(`ADV-SETTLE-${preferred.id}`);
+        if (activeInvoice && activeInvoice.summary.balance_due > 0) {
+          setAmountReceived(String(Math.min(activeInvoice.summary.balance_due, preferred.remaining)));
+        }
+      } else {
+        setSelectedAdvanceId("");
+        setTransactionRef(generateTxnReference("ADVANCE_CREDIT"));
+      }
+    } else {
+      setTransactionRef(generateTxnReference(newMethod));
+      if (activeInvoice && activeInvoice.summary.balance_due > 0) {
+        setAmountReceived(String(activeInvoice.summary.balance_due));
+      }
+    }
+  };
+
+  const handleAdvanceSelect = (advId: string) => {
+    setSelectedAdvanceId(advId);
+    const chosen = activeAdvances.find((a) => a.id === advId);
+    if (chosen) {
+      setTransactionRef(`ADV-SETTLE-${chosen.id}`);
+      if (activeInvoice && activeInvoice.summary.balance_due > 0) {
+        setAmountReceived(String(Math.min(activeInvoice.summary.balance_due, chosen.remaining)));
+      }
+    }
   };
 
   const handleInvoiceChange = (invNum: string) => {
     setSelectedInvoiceNumber(invNum);
     const found = invoices.find((i) => i.invoice_number === invNum);
     if (found) {
-      setAmountReceived(String(found.summary.balance_due));
+      if (paymentMethod === "ADVANCE_CREDIT" && selectedAdvance) {
+        setAmountReceived(String(Math.min(found.summary.balance_due, selectedAdvance.remaining)));
+      } else {
+        setAmountReceived(String(found.summary.balance_due));
+      }
     }
   };
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const maxAllowedAmount =
+    paymentMethod === "ADVANCE_CREDIT" && selectedAdvance && activeInvoice
+      ? Math.min(
+          activeInvoice.summary.balance_due > 0 ? activeInvoice.summary.balance_due : selectedAdvance.remaining,
+          selectedAdvance.remaining
+        )
+      : activeInvoice && activeInvoice.summary.balance_due > 0
+      ? activeInvoice.summary.balance_due
+      : undefined;
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg("");
 
@@ -97,48 +188,87 @@ export default function ReceiptModal({
       return;
     }
 
-    if (!selectedInvoiceNumber) {
+    if (!selectedInvoiceNumber || !activeInvoice) {
       setErrorMsg("Please select a valid invoice.");
       return;
     }
 
+    if (paymentMethod === "ADVANCE_CREDIT") {
+      if (!selectedAdvance) {
+        setErrorMsg("Please select an active Customer Advance folio to pay from.");
+        return;
+      }
+      if (numAmount > selectedAdvance.remaining) {
+        setErrorMsg(
+          `Amount exceeds available advance credit (RWF ${selectedAdvance.remaining.toLocaleString()}).`
+        );
+        return;
+      }
+      if (activeInvoice.summary.balance_due > 0 && numAmount > activeInvoice.summary.balance_due) {
+        setErrorMsg(
+          `Amount cannot exceed invoice balance due (${formatCurrency(activeInvoice.summary.balance_due, activeInvoice.currency)}).`
+        );
+        return;
+      }
+    }
+
+    setIsSubmitting(true);
     try {
+      const settleIso = extractIsoDate(paymentDate) || getTodayIso();
+      const finalTxnRef =
+        paymentMethod === "ADVANCE_CREDIT" && selectedAdvance
+          ? transactionRef || `ADV-SETTLE-${selectedAdvance.id}`
+          : transactionRef || generateTxnReference(paymentMethod);
+
+      if (paymentMethod === "ADVANCE_CREDIT" && selectedAdvance) {
+        await recordAdvanceConsumption(selectedAdvance.id, numAmount, {
+          mode: "bill_settlement",
+          department: "Bill Settlement",
+          date: settleIso,
+          reason: notes.trim() || `Paid Invoice ${selectedInvoiceNumber}`,
+          targetType: "invoice",
+          targetId: selectedInvoiceNumber,
+          targetLabel: `Invoice ${selectedInvoiceNumber} (${activeInvoice.customer.name})`,
+        });
+      }
+
       const newReceipt = recordPayment({
         invoice_number: selectedInvoiceNumber,
         amount_received: numAmount,
         payment_method: paymentMethod,
-        transaction_reference: transactionRef || generateTxnReference(paymentMethod),
+        transaction_reference: finalTxnRef,
         payment_date: paymentDate,
-        notes: notes || `Payment recorded for ${selectedInvoiceNumber}`,
+        notes:
+          notes.trim() ||
+          (paymentMethod === "ADVANCE_CREDIT" && selectedAdvance
+            ? `Settled via Customer Advance Folio ${selectedAdvance.id} (${selectedAdvance.guestName})`
+            : `Payment recorded for ${selectedInvoiceNumber}`),
       });
 
       if (newReceipt && onReceiptGenerated) {
         onReceiptGenerated(newReceipt);
       }
       onClose();
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to process payment.");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to process payment.";
+      setErrorMsg(msg);
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   return (
-    <AnimatePresence>
-      <div className="fixed inset-0 z-[100] flex items-start justify-center p-4 pt-20 pb-10 bg-black/80 backdrop-blur-sm overflow-y-auto">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.95 }}
-          className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full flex flex-col overflow-hidden border border-gray-200"
-        >
-          {/* Header */}
-          <div className="flex items-center justify-between px-8 py-5 border-b border-gray-100 bg-gray-50/80">
+    <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65 overflow-y-auto">
+      <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl max-w-2xl w-full max-h-[92dvh] flex flex-col overflow-hidden border border-gray-200">
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 sm:px-8 py-4 sm:py-5 border-b border-gray-100 bg-gray-50/80 shrink-0">
             <div className="flex items-center gap-3">
               <div className="p-2.5 bg-green-600 text-white rounded-xl shadow-md">
                 <FileCheck size={20} />
               </div>
               <div>
                 <h2 className="text-xl font-heading font-black text-black">
-                  Record Payment & Issue Receipt
+                  Record Payment &amp; Issue Receipt
                 </h2>
                 <p className="text-xs text-gray-500 font-medium">
                   Generates an official immutable receipt and updates the invoice balance.
@@ -146,17 +276,18 @@ export default function ReceiptModal({
               </div>
             </div>
             <button
+              type="button"
               onClick={onClose}
-              className="p-2 text-gray-400 hover:text-black hover:bg-gray-100 rounded-xl transition-colors"
+              className="p-2 text-gray-400 hover:text-black hover:bg-gray-100 rounded-xl transition-colors cursor-pointer"
             >
               <X size={20} />
             </button>
           </div>
 
-          <form onSubmit={handleSubmit} className="p-8 space-y-6">
+          <form onSubmit={handleSubmit} className="p-5 sm:p-8 space-y-5 overflow-y-auto">
             {errorMsg && (
               <div className="p-4 bg-red-50 border border-red-200 rounded-2xl flex items-center gap-3 text-red-700 text-sm font-medium">
-                <AlertCircle size={18} />
+                <AlertCircle size={18} className="shrink-0" />
                 {errorMsg}
               </div>
             )}
@@ -204,56 +335,147 @@ export default function ReceiptModal({
               </div>
             )}
 
+            {/* Smart Callout when Matching Customer Advance Exists */}
+            {matchingCustomerAdvance && paymentMethod !== "ADVANCE_CREDIT" && (
+              <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 text-amber-950 font-bold">
+                  <Wallet size={16} className="text-amber-600 shrink-0" />
+                  <span>
+                    Active Advance Credit found for <strong>{matchingCustomerAdvance.guestName}</strong>: RWF{" "}
+                    {matchingCustomerAdvance.remaining.toLocaleString()} available
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleMethodChange("ADVANCE_CREDIT")}
+                  className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-black text-[11px] shrink-0 cursor-pointer"
+                >
+                  Use Advance Credit
+                </button>
+              </div>
+            )}
+
             {/* Payment Method Selector */}
             <div>
               <label className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 block">
                 Payment Method *
               </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                 {[
                   { id: "MOBILE_MONEY", label: "Mobile Money", icon: Smartphone },
                   { id: "BANK_TRANSFER", label: "Bank Transfer", icon: Building },
                   { id: "CREDIT_CARD", label: "Credit Card", icon: CreditCard },
                   { id: "CASH", label: "Cash", icon: DollarSign },
-                ].map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleMethodChange(m.id as PaymentMethod)}
-                    className={`flex flex-col items-center gap-2 p-3 rounded-2xl border-2 text-xs font-bold transition-all ${
-                      paymentMethod === m.id
-                        ? "border-black bg-black text-gold shadow-md"
-                        : "border-gray-200 bg-white text-gray-600 hover:border-gold hover:text-black"
-                    }`}
-                  >
-                    <m.icon size={20} />
-                    {m.label}
-                  </button>
-                ))}
+                  { id: "ADVANCE_CREDIT", label: "Pay w/ Advance", icon: Wallet },
+                ].map((m) => {
+                  const isAdv = m.id === "ADVANCE_CREDIT";
+                  const disabled = isAdv && activeAdvances.length === 0;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => handleMethodChange(m.id as PaymentMethod)}
+                      className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-2xl border-2 text-xs font-bold transition-all relative ${
+                        disabled
+                          ? "border-gray-100 bg-gray-50 text-gray-300 cursor-not-allowed"
+                          : paymentMethod === m.id
+                          ? isAdv
+                            ? "border-amber-500 bg-amber-500 text-white shadow-md cursor-pointer"
+                            : "border-black bg-black text-gold shadow-md cursor-pointer"
+                          : "border-gray-200 bg-white text-gray-600 hover:border-gold hover:text-black cursor-pointer"
+                      }`}
+                    >
+                      <m.icon size={19} />
+                      <span className="text-center leading-tight">{m.label}</span>
+                      {isAdv && activeAdvances.length > 0 && (
+                        <span
+                          className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${
+                            paymentMethod === m.id
+                              ? "bg-black/20 text-white"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {activeAdvances.length} active
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             </div>
+
+            {/* Customer Advance Folio Picker (Only when Pay with Advance is active) */}
+            {paymentMethod === "ADVANCE_CREDIT" && (
+              <div className="p-4 bg-amber-50/70 border-2 border-amber-200 rounded-2xl space-y-3">
+                <div>
+                  <label className="text-xs font-black text-amber-900 uppercase tracking-wider mb-1.5 block">
+                    Select Customer Advance Folio *
+                  </label>
+                  <select
+                    required
+                    value={selectedAdvanceId}
+                    onChange={(e) => handleAdvanceSelect(e.target.value)}
+                    className="w-full bg-white border-2 border-amber-300 rounded-xl px-3.5 py-2.5 text-sm font-bold text-black focus:outline-none focus:border-black"
+                  >
+                    <option value="">— Choose an active customer advance —</option>
+                    {activeAdvances.map((adv) => (
+                      <option key={adv.id} value={adv.id}>
+                        {adv.guestName} ({adv.id}) — Available: RWF {adv.remaining.toLocaleString()} (Deposited {adv.depositDate})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {selectedAdvance && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 bg-white/80 rounded-xl px-3.5 py-2 border border-amber-200">
+                    <span>
+                      Available Credit: <strong className="font-black text-amber-700">RWF {selectedAdvance.remaining.toLocaleString()}</strong>
+                    </span>
+                    <span className="text-[11px] text-amber-800">
+                      Deducts advance &amp; clears AR with <strong>zero duplicate cash</strong>
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Amount Received & Quick Shortcut */}
             <div className="space-y-2">
               <div className="flex justify-between items-center">
                 <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">
-                  Amount Received ({activeInvoice?.currency || "RWF"}) *
+                  {paymentMethod === "ADVANCE_CREDIT"
+                    ? `Advance Credit to Apply (${activeInvoice?.currency || "RWF"}) *`
+                    : `Amount Received (${activeInvoice?.currency || "RWF"}) *`}
                 </label>
                 {activeInvoice && activeInvoice.summary.balance_due > 0 && (
                   <button
                     type="button"
-                    onClick={() => setAmountReceived(String(activeInvoice.summary.balance_due))}
-                    className="text-xs font-bold text-gold-dark hover:underline flex items-center gap-1"
+                    onClick={() =>
+                      setAmountReceived(
+                        String(
+                          paymentMethod === "ADVANCE_CREDIT" && selectedAdvance
+                            ? Math.min(activeInvoice.summary.balance_due, selectedAdvance.remaining)
+                            : activeInvoice.summary.balance_due
+                        )
+                      )
+                    }
+                    className="text-xs font-bold text-gold-dark hover:underline flex items-center gap-1 cursor-pointer"
                   >
-                    Pay Full Balance ({formatCurrency(activeInvoice.summary.balance_due, activeInvoice.currency)})
+                    {paymentMethod === "ADVANCE_CREDIT" && selectedAdvance
+                      ? `Apply Max (${formatCurrency(
+                          Math.min(activeInvoice.summary.balance_due, selectedAdvance.remaining),
+                          activeInvoice.currency
+                        )})`
+                      : `Pay Full Balance (${formatCurrency(activeInvoice.summary.balance_due, activeInvoice.currency)})`}
                   </button>
                 )}
               </div>
               <input
                 type="number"
+                inputMode="decimal"
                 step="0.01"
                 min="0.01"
-                max={activeInvoice && activeInvoice.summary.balance_due > 0 ? activeInvoice.summary.balance_due : undefined}
+                max={maxAllowedAmount}
                 value={amountReceived}
                 onChange={(e) => setAmountReceived(e.target.value)}
                 className="w-full bg-white border-2 border-gray-200 rounded-xl px-4 py-3 text-xl font-black text-black focus:outline-none focus:border-gold"
@@ -280,7 +502,7 @@ export default function ReceiptModal({
 
               <div>
                 <label className="text-xs font-bold text-gray-500 uppercase mb-1 block">
-                  Payment Date & Time
+                  Payment Date &amp; Time
                 </label>
                 <input
                   type="text"
@@ -301,31 +523,41 @@ export default function ReceiptModal({
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 className="w-full bg-white border border-gray-200 rounded-xl p-3 text-xs text-black"
-                placeholder="Payment confirmation notes or terminal ID..."
+                placeholder={
+                  paymentMethod === "ADVANCE_CREDIT"
+                    ? "e.g. Settled from guest advance credit at checkout..."
+                    : "Payment confirmation notes or terminal ID..."
+                }
               />
             </div>
 
             {/* Footer Submit */}
-            <div className="pt-4 border-t border-gray-100 flex items-center justify-between">
+            <div className="pt-4 border-t border-gray-100 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-6 py-2.5 rounded-xl border border-gray-300 font-bold text-gray-600 text-sm hover:bg-gray-100 transition-colors"
+                className="px-6 py-2.5 rounded-xl border border-gray-300 font-bold text-gray-600 text-sm hover:bg-gray-100 transition-colors cursor-pointer"
               >
                 Cancel
               </button>
 
               <button
                 type="submit"
-                className="px-7 py-3 rounded-xl bg-green-700 hover:bg-green-800 text-white font-bold text-sm transition-all shadow-md flex items-center gap-2"
+                disabled={isSubmitting}
+                className={`px-7 py-3 rounded-xl text-white font-bold text-sm transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 ${
+                  paymentMethod === "ADVANCE_CREDIT"
+                    ? "bg-amber-600 hover:bg-amber-700"
+                    : "bg-green-700 hover:bg-green-800"
+                }`}
               >
                 <CheckCircle size={18} />
-                Confirm & Issue Official Receipt
+                {paymentMethod === "ADVANCE_CREDIT"
+                  ? "Apply Advance & Issue Receipt"
+                  : "Confirm & Issue Official Receipt"}
               </button>
             </div>
           </form>
-        </motion.div>
       </div>
-    </AnimatePresence>
+    </div>
   );
 }

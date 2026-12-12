@@ -58,6 +58,9 @@ export async function GET(req: Request) {
         advancePaid,
         advanceDate,
         consumedAmount,
+        guestCount: parseInt(row.get('GuestCount') || '0', 10) || undefined,
+        specialRequests: unsanitizeSheetText(row.get('SpecialRequests') || ''),
+        paymentProofName: unsanitizeSheetText(row.get('PaymentProofName') || ''),
         createdAt: row.get('CreatedAt') || '',
       };
     });
@@ -81,7 +84,7 @@ export async function POST(req: Request) {
 
     const sheet = await getSheet('Bookings');
     await loadSheetHeaderRow(sheet);
-    const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount', 'Phone', 'Email', 'CreatedAt'].filter(h => !sheet.headerValues.includes(h));
+    const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount', 'Phone', 'Email', 'GuestCount', 'SpecialRequests', 'PaymentProofName', 'CreatedAt'].filter(h => !sheet.headerValues.includes(h));
     if (needed.length > 0) {
       await withSheetRetry(() => sheet.setHeaderRow([...sheet.headerValues, ...needed]));
       invalidateSheetCache('Bookings');
@@ -125,6 +128,9 @@ export async function POST(req: Request) {
         AdvancePaid: advancePaid,
         AdvanceDate: advanceDate,
         ConsumedAmount: body.consumedAmount || 0,
+        GuestCount: body.guestCount || '',
+        SpecialRequests: sanitizeSheetText(body.specialRequests || ''),
+        PaymentProofName: sanitizeSheetText(body.paymentProofName || body.paymentProof?.filename || ''),
         CreatedAt: body.createdAt || new Date().toISOString(),
       })
     );
@@ -190,7 +196,7 @@ export async function PUT(req: Request) {
     const body = await req.json();
     const sheet = await getSheet('Bookings');
     await loadSheetHeaderRow(sheet);
-    const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount', 'Phone', 'Email', 'CreatedAt'].filter(h => !sheet.headerValues.includes(h));
+    const needed = ['Price', 'Days', 'Discount', 'AdvancePaid', 'AdvanceDate', 'ConsumedAmount', 'Phone', 'Email', 'GuestCount', 'SpecialRequests', 'PaymentProofName', 'CreatedAt'].filter(h => !sheet.headerValues.includes(h));
     if (needed.length > 0) {
       await withSheetRetry(() => sheet.setHeaderRow([...sheet.headerValues, ...needed]));
       invalidateSheetCache('Bookings');
@@ -200,6 +206,9 @@ export async function PUT(req: Request) {
     
     if (rowToUpdate) {
       if (body.status) rowToUpdate.set('Status', body.status);
+      if (body.roomType) rowToUpdate.set('RoomType', body.roomType);
+      if (body.checkIn) rowToUpdate.set('CheckInDate', body.checkIn);
+      if (body.checkOut) rowToUpdate.set('CheckOutDate', body.checkOut);
       if (body.email !== undefined) rowToUpdate.set('Email', sanitizeSheetText(body.email));
       if (body.phone !== undefined) rowToUpdate.set('Phone', sanitizeSheetText(body.phone));
       if (body.numberOfRooms !== undefined) rowToUpdate.set('NumberOfRooms', body.numberOfRooms);
@@ -212,6 +221,8 @@ export async function PUT(req: Request) {
       if (body.advancePaid !== undefined) rowToUpdate.set('AdvancePaid', body.advancePaid);
       if (body.advanceDate) rowToUpdate.set('AdvanceDate', body.advanceDate);
       if (body.consumedAmount !== undefined) rowToUpdate.set('ConsumedAmount', body.consumedAmount);
+      if (body.guestCount !== undefined) rowToUpdate.set('GuestCount', body.guestCount);
+      if (body.specialRequests !== undefined) rowToUpdate.set('SpecialRequests', sanitizeSheetText(body.specialRequests));
       await withSheetRetry(() => rowToUpdate.save());
       invalidateSheetCache('Bookings');
       return NextResponse.json({ success: true });

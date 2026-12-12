@@ -18,7 +18,7 @@ interface FinancePrintReportProps {
   dayClosure?: DayClosure | null;
 }
 
-export default function FinancePrintReport({
+function FinancePrintReport({
   snapshot,
   preparedBy,
   preparedRole,
@@ -336,3 +336,5 @@ export default function FinancePrintReport({
     </PrintableReportShell>
   );
 }
+
+export default React.memo(FinancePrintReport);
