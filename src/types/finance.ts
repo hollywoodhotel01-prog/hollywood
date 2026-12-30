@@ -185,4 +185,43 @@ export interface DayClosure {
   reopenedAt?: string;
 }
 
+export interface PosPaymentBreakdownItem {
+  name: string;
+  percent: string;
+  amount: number;
+  kind: "cash" | "mobile_money" | "card" | "bank_transfer" | "credit" | "other";
+}
+
+export interface PosCreditPayment {
+  id: string;
+  date: string; // YYYY-MM-DD actual collection date
+  amount: number;
+  paymentMethod: string;
+  reference?: string;
+  paidBy?: string;
+  note?: string;
+  recordedBy?: string;
+  createdAt: string;
+}
+
+export interface PosCredit {
+  id: string; // e.g. POSCR-2026-12-25 (auto batch) or POSCR-SPLIT-... / POSCR-MAN-...
+  date: string; // YYYY-MM-DD date credit was taken
+  source: "pos_work_period" | "pos_split" | "manual";
+  parentId?: string; // if split out of a daily POS IDENI batch
+  customerName: string;
+  phone?: string;
+  roomNumber?: string;
+  totalAmount: number;
+  paidAmount: number;
+  balanceDue: number;
+  status: "Unpaid" | "Partially Paid" | "Paid";
+  payments: PosCreditPayment[];
+  notes?: string;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+
 

@@ -155,6 +155,7 @@ export const CANONICAL_SHEETS = [
   'CategorySales',
   'SaunaBookings',
   'CustomerAdvances',
+  'PosCredits',
 ];
 
 // Fallback aliases for backward compatibility

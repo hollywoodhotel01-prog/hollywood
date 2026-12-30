@@ -14,6 +14,7 @@ import {
   AdvanceConsumptionEntry,
   CustomerAdvance,
   DayClosure,
+  PosCredit,
 } from "@/types/finance";
 import {
   STORES,
@@ -28,6 +29,7 @@ import {
 import { syncEngine } from "@/lib/syncEngine";
 import { findCategoryExact, roomMatchesCategory, getCategoryPriceStatus } from "@/lib/roomCategories";
 import { sortRecentFirst } from "@/lib/sortRecent";
+import { getTodayIso } from "@/lib/dateFilters";
 import { findBookingForInHouseGuest } from "@/lib/dueBookings";
 
 export type UserRole = "admin" | "manager" | "cashier" | "receptionist" | "accountant";
@@ -86,6 +88,8 @@ export const ROOM_PRICES: Record<string, number> = {
   "Executive Room": 200000,
   "Presidential Suite": 250000,
   "Luxury Room": 120000,
+  "Economy": 30000,
+  "Economy Room": 30000,
 };
 
 export interface ConferenceBooking {
@@ -303,6 +307,37 @@ interface HotelContextType {
   dayClosures: DayClosure[];
   closeBusinessDay: (payload: Omit<DayClosure, "id" | "status" | "closedAt" | "closedBy"> & { closedBy?: string }) => Promise<DayClosure>;
   reopenBusinessDay: (date: string, reason?: string) => Promise<void>;
+  posCredits: PosCredit[];
+  addPosCredit: (payload: {
+    customerName: string;
+    totalAmount: number;
+    date?: string;
+    phone?: string;
+    roomNumber?: string;
+    notes?: string;
+  }) => Promise<PosCredit>;
+  splitPosCredit: (payload: {
+    parentId: string;
+    customerName: string;
+    amount: number;
+    phone?: string;
+    roomNumber?: string;
+    notes?: string;
+  }) => Promise<PosCredit>;
+  collectPosCreditPayment: (payload: {
+    id: string;
+    amount: number;
+    paymentMethod: string;
+    date?: string;
+    paidBy?: string;
+    reference?: string;
+    note?: string;
+  }) => Promise<void>;
+  updatePosCredit: (
+    id: string,
+    updates: { customerName?: string; phone?: string; roomNumber?: string; notes?: string }
+  ) => Promise<void>;
+  deletePosCredit: (id: string) => Promise<void>;
 }
 
 const HotelContext = createContext<HotelContextType | undefined>(undefined);
@@ -338,6 +373,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
   const [otherRevenues, setOtherRevenues] = useState<OtherRevenue[]>([]);
   const [saunaBookings, setSaunaBookings] = useState<SaunaBooking[]>([]);
   const [customerAdvances, setCustomerAdvances] = useState<CustomerAdvance[]>([]);
+  const [posCredits, setPosCredits] = useState<PosCredit[]>([]);
   const [dayClosures, setDayClosures] = useState<DayClosure[]>([]);
   const [staffUsers, setStaffUsers] = useState<StaffUserItem[]>([]);
 
@@ -355,6 +391,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
           cachedRevenues,
           cachedHistory,
           cachedAdvances,
+          cachedPosCredits,
           cachedClosures,
           cachedStaff,
           cachedAuth,
@@ -368,6 +405,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
           getAllFromStore<OtherRevenue>(STORES.OTHER_REVENUES),
           getAllFromStore<any>(STORES.SALES_HISTORY),
           getAllFromStore<CustomerAdvance>(STORES.ADVANCES),
+          getAllFromStore<PosCredit>(STORES.POS_CREDITS),
           getAllFromStore<DayClosure>(STORES.DAY_CLOSURES),
           getAllFromStore<StaffUserItem>(STORES.STAFF),
           getMetadata<AuthUser>("cachedAuthUser"),
@@ -385,6 +423,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         if (cachedRevenues.length > 0) setOtherRevenues(ensureUniqueIds(cachedRevenues));
         if (cachedHistory.length > 0) setDailySalesHistory(cachedHistory);
         if (cachedAdvances.length > 0) setCustomerAdvances(ensureUniqueIds(cachedAdvances));
+        if (cachedPosCredits.length > 0) setPosCredits(ensureUniqueIds(cachedPosCredits));
         if (cachedClosures.length > 0) setDayClosures(ensureUniqueIds(cachedClosures));
         if (cachedStaff.length > 0) setStaffUsers(cachedStaff);
 
@@ -550,6 +589,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         historyRes,
         saunaRes,
         advancesRes,
+        posCreditsRes,
         closuresRes,
       ] = await Promise.all([
         authFetch("/api/rooms"),
@@ -561,6 +601,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         authFetch("/api/reports/history"),
         authFetch("/api/sauna"),
         authFetch("/api/advances"),
+        authFetch("/api/pos-credits"),
         authFetch("/api/day-close"),
       ]);
 
@@ -574,6 +615,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         historyJson,
         saunaJson,
         advancesJson,
+        posCreditsJson,
         closuresJson,
       ] = await Promise.all([
         safeJson(roomsRes),
@@ -585,6 +627,7 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         safeJson(historyRes),
         safeJson(saunaRes),
         safeJson(advancesRes),
+        safeJson(posCreditsRes),
         safeJson(closuresRes),
       ]);
 
@@ -635,6 +678,11 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         const valid = ensureUniqueIds<CustomerAdvance>(advancesJson.advances);
         setCustomerAdvances(valid);
         replaceStoreData(STORES.ADVANCES, valid).catch(console.error);
+      }
+      if (!hasPendingFor("/api/pos-credits") && posCreditsJson.success && Array.isArray(posCreditsJson.credits)) {
+        const valid = ensureUniqueIds<PosCredit>(posCreditsJson.credits);
+        setPosCredits(valid);
+        replaceStoreData(STORES.POS_CREDITS, valid).catch(console.error);
       }
       if (!hasPendingFor("/api/day-close") && closuresJson.success && Array.isArray(closuresJson.closures)) {
         const valid = ensureUniqueIds<DayClosure>(closuresJson.closures);
@@ -876,7 +924,10 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         : bookingData.paymentStatus === "Full Paid"
         ? amount
         : 0;
-    const advanceDate = bookingData.advanceDate || bookingData.checkIn || new Date().toISOString().split("T")[0];
+    const advanceDate =
+      advancePaid > 0
+        ? bookingData.advanceDate || getTodayIso()
+        : "";
 
     const existingIds = new Set(bookings.map((b) => b.id));
     let generatedId = `HH-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}${Math.floor(Math.random() * 100).toString().padStart(2, "0")}`;
@@ -1449,6 +1500,111 @@ export function HotelProvider({ children }: { children: ReactNode }) {
     ).catch(console.error);
   };
 
+  // ── POS Credit (IDENI) Management ─────────────────────────────────────────
+  const addPosCredit = async (payload: {
+    customerName: string;
+    totalAmount: number;
+    date?: string;
+    phone?: string;
+    roomNumber?: string;
+    notes?: string;
+  }): Promise<PosCredit> => {
+    const res = await authFetch("/api/pos-credits", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success || !data.credit) {
+      throw new Error(data.error || "Failed to create POS credit.");
+    }
+    const created: PosCredit = data.credit;
+    setPosCredits((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
+    putItemToStore(STORES.POS_CREDITS, created).catch(console.error);
+    return created;
+  };
+
+  const splitPosCredit = async (payload: {
+    parentId: string;
+    customerName: string;
+    amount: number;
+    phone?: string;
+    roomNumber?: string;
+    notes?: string;
+  }): Promise<PosCredit> => {
+    const res = await authFetch("/api/pos-credits", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "split", ...payload }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success || !data.credit) {
+      throw new Error(data.error || "Failed to assign POS credit to guest.");
+    }
+    const created: PosCredit = data.credit;
+    const updatedParent: PosCredit | undefined = data.parentCredit;
+    setPosCredits((prev) => {
+      const next = prev.map((c) => (updatedParent && c.id === updatedParent.id ? updatedParent : c));
+      return [created, ...next.filter((c) => c.id !== created.id)];
+    });
+    putItemToStore(STORES.POS_CREDITS, created).catch(console.error);
+    if (updatedParent) putItemToStore(STORES.POS_CREDITS, updatedParent).catch(console.error);
+    return created;
+  };
+
+  const collectPosCreditPayment = async (payload: {
+    id: string;
+    amount: number;
+    paymentMethod: string;
+    date?: string;
+    paidBy?: string;
+    reference?: string;
+    note?: string;
+  }): Promise<void> => {
+    const res = await authFetch("/api/pos-credits", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "collect", ...payload }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success || !data.credit) {
+      throw new Error(data.error || "Failed to record POS credit payment.");
+    }
+    const updated: PosCredit = data.credit;
+    setPosCredits((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    putItemToStore(STORES.POS_CREDITS, updated).catch(console.error);
+  };
+
+  const updatePosCredit = async (
+    id: string,
+    updates: { customerName?: string; phone?: string; roomNumber?: string; notes?: string }
+  ): Promise<void> => {
+    const res = await authFetch("/api/pos-credits", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, action: "update", ...updates }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success || !data.credit) {
+      throw new Error(data.error || "Failed to update POS credit.");
+    }
+    const updated: PosCredit = data.credit;
+    setPosCredits((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    putItemToStore(STORES.POS_CREDITS, updated).catch(console.error);
+  };
+
+  const deletePosCredit = async (id: string): Promise<void> => {
+    const res = await authFetch(`/api/pos-credits?id=${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || "Failed to delete POS credit.");
+    }
+    // Reload credits in case deleting a split restored the parent batch total
+    loadAllFromServer(true).catch(console.error);
+  };
+
   return (
     <HotelContext.Provider
       value={{
@@ -1505,6 +1661,12 @@ export function HotelProvider({ children }: { children: ReactNode }) {
         dayClosures,
         closeBusinessDay,
         reopenBusinessDay,
+        posCredits,
+        addPosCredit,
+        splitPosCredit,
+        collectPosCreditPayment,
+        updatePosCredit,
+        deletePosCredit,
       }}
     >
       {children}

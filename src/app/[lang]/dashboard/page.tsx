@@ -23,6 +23,7 @@ import {
 } from "@/lib/dateFilters";
 import ReportDateFilterBar from "@/components/ReportDateFilterBar";
 import PendingBookingsHub from "@/components/PendingBookingsHub";
+import CashierTodayPanel from "@/components/CashierTodayPanel";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Users, Calendar, CheckCircle, DollarSign,
@@ -39,7 +40,7 @@ import { createPortal } from "react-dom";
 export default function AdminDashboardPage() {
   const {
     bookings, inHouseGuests, roomsData, conferenceBookings, currentUser,
-    expenses, otherRevenues, saunaBookings, dailySalesHistory, customerAdvances, dayClosures,
+    expenses, otherRevenues, saunaBookings, dailySalesHistory, customerAdvances, posCredits, dayClosures,
     staffUsers, createStaffUser, deleteStaffUser,
   } = useHotel();
   const { invoices, receipts } = useFinance();
@@ -99,6 +100,7 @@ export default function AdminDashboardPage() {
       receipts,
       roomsData,
       dayClosures,
+      posCredits,
     }),
     [
       bookings,
@@ -112,6 +114,7 @@ export default function AdminDashboardPage() {
       receipts,
       roomsData,
       dayClosures,
+      posCredits,
     ]
   );
 
@@ -174,7 +177,17 @@ export default function AdminDashboardPage() {
       addMonth(c.paymentDate || c.date, fresh);
     });
     (dailySalesHistory || []).forEach((h) => {
-      addMonth(h.date, h.totalSales || 0);
+      const hasWp = Boolean(h.hasWorkPeriod) || Number(h.creditAmount || 0) > 0 || h.collectedAmount !== undefined;
+      const collectedPos = hasWp
+        ? Math.max(0, Number(h.collectedAmount ?? Math.max(0, (h.totalSales || 0) - (h.creditAmount || 0))) || 0)
+        : (h.totalSales || 0);
+      addMonth(h.date, collectedPos);
+    });
+    (posCredits || []).forEach((c) => {
+      (c.payments || []).forEach((p) => {
+        if (p.paymentMethod === "ADVANCE_CREDIT") return;
+        addMonth(p.date, Number(p.amount) || 0);
+      });
     });
     otherRevenues.forEach((r) => {
       addMonth(r.date, r.amount || 0);
@@ -182,7 +195,7 @@ export default function AdminDashboardPage() {
     return Object.entries(reportMap)
       .map(([month, revenue]) => ({ month, revenue }))
       .sort((a, b) => b.month.localeCompare(a.month));
-  }, [bookings, invoicedBookingIds, customerAdvances, receipts, conferenceBookings, saunaBookings, dailySalesHistory, otherRevenues]);
+  }, [bookings, invoicedBookingIds, customerAdvances, posCredits, receipts, conferenceBookings, saunaBookings, dailySalesHistory, otherRevenues]);
 
   const maxMonthlyRevenue = Math.max(...monthlyReport.map(r => r.revenue), 1);
 
@@ -565,6 +578,9 @@ export default function AdminDashboardPage() {
           <Wallet size={18} className="text-gold shrink-0" />
         </Link>
       </div>
+
+      {/* Today's Cashier Records (Unified across Cashier, Reception, Manager & Admin) */}
+      <CashierTodayPanel date={selectedDate} variant="card" className="mb-8 sm:mb-10" />
 
       {/* Pending Bookings Hub (Rooms, Conference, Sauna from Bookings) */}
       <PendingBookingsHub className="mb-8 sm:mb-10" />

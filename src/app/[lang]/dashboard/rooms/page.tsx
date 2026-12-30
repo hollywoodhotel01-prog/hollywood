@@ -6,7 +6,7 @@ import { useHotel, RoomRecord, RoomStatus } from "@/context/HotelContext";
 import { ROOM_CATEGORIES, getCategoryPriceStatus, RoomCategory } from "@/lib/roomCategories";
 import { useState } from "react";
 
-const ROOM_TYPES = ["Standard Room", "Superior Room", "Deluxe Room", "Executive Suite"];
+const ROOM_TYPES = ["Standard Room", "Superior Room", "Deluxe Room", "Executive Suite", "Economy Room"];
 const STATUSES: RoomStatus[] = ["Available", "Occupied", "Booked", "Maintenance"];
 
 const emptyForm = { id: "", type: "Standard Room", status: "Available" as RoomStatus, housekeeper: "", price: 0 };
@@ -187,7 +187,7 @@ export default function RoomsManagementPage() {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           {ROOM_CATEGORIES.map((cat) => {
             const st = getCategoryPriceStatus(cat.id, roomsData);
             return (

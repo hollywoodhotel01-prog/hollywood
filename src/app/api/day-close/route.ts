@@ -53,7 +53,7 @@ async function getDayClosuresSheet() {
 }
 
 export async function GET(req: Request) {
-  const auth = await requireStaff(req, ['admin', 'manager', 'accountant']);
+  const auth = await requireStaff(req, ['admin', 'manager', 'accountant', 'cashier', 'receptionist']);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {

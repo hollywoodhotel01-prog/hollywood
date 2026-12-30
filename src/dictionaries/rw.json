@@ -180,7 +180,7 @@
         },
         {
           "question": "Ni ayahe moko y'ibyumba n'ibiciro Hollywood Hotel itanga mu Ntara y'Iburasirazuba?",
-          "answer": "Dutanga ibyiciro bine by'ibyumba bifite ibiciro bisobanutse mu mafaranga y'u Rwanda bishyirwaho na Reception: Standard, Superior, Deluxe ifite balcony n'ibiro, na Executive Suite — byose birimo Wi-Fi yihuta na serivisi ya 24/7. Reba ibiciro bigezweho ku rupapuro rw'Ibyumba cyangwa ukoreshe uburyo bwo gufata icyumba."
+          "answer": "Dutanga ibyiciro bitanu by'ibyumba bifite ibiciro bisobanutse mu mafaranga y'u Rwanda bishyirwaho na Reception: Standard, Superior, Deluxe, Executive Suite, na Economy. Reba ibiciro bigezweho ku rupapuro rw'Ibyumba cyangwa ukoreshe uburyo bwo gufata icyumba."
         },
         {
           "question": "Ese Hollywood Hotel yakira inama, ibirori n'ubukwe mu Ntara y'Iburasirazuba?",
@@ -388,7 +388,7 @@
   },
   "rooms": {
     "title": "Ibyumba",
-    "subtitle": "Amoko ane y'ibyumba byiza cyane — kuva ku byumba bisanzwe byiza kugeza kuri Executive Suite yacu yihariye.",
+    "subtitle": "Amoko atanu y'ibyumba — kuva kuri Standard kugeza kuri Executive Suite, hamwe n'ibyumba bya Economy.",
     "night": "/ ijoro",
     "amenities": "Ibyiza bihari",
     "bookThisRoom": "Saba Iki Cyumba",

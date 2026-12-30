@@ -161,6 +161,32 @@ export const ROOM_CATEGORIES: RoomCategory[] = [
       { title: "Sky View at Night", image: "/night.webp", tag: "Sky View", description: "Magical night lights and star-filled sky" },
     ],
   },
+  {
+    id: "economy",
+    name: "Economy",
+    slug: "economy",
+    typeMatch: ["Economy", "Economy Room", "economy", "economy room"],
+    defaultPrice: 30000,
+    image: "/sta.webp",
+    badge: "Room & Bathroom",
+    shortDescription: "Clean, comfortable room with a private bathroom for a simple stay.",
+    checkoutOffer: "Offered with a clean comfortable room and private bathroom.",
+    detailedDescription: "A practical, budget-friendly option focused on the essentials — a clean, restful room paired with a private bathroom.",
+    specs: {
+      size: "18 m²",
+      bed: "Standard Bed",
+      capacity: "Up to 2 Guests",
+      view: "Quiet Interior",
+    },
+    amenities: [
+      { name: "Comfortable Room", iconName: "Bed", photo: "/sta.webp", detail: "Clean bedroom with fresh linens" },
+      { name: "Private Bathroom", iconName: "Droplets", photo: "/bath.webp", detail: "En-suite bathroom with hot water shower" },
+    ],
+    gallery: [
+      { title: "Economy Room", image: "/sta.webp", tag: "Room", description: "Clean, comfortable bedroom for a practical stay" },
+      { title: "Private Bathroom", image: "/bath.webp", tag: "Bathroom", description: "Private en-suite bathroom with hot shower and fresh towels" },
+    ],
+  },
 ];
 
 export interface CategoryPriceStatus<T extends { type?: string; price?: number } = { type?: string; price?: number }> {

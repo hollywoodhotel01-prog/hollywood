@@ -2,6 +2,7 @@ import {
   CustomerAdvance,
   DayClosure,
   Invoice,
+  PosCredit,
   Receipt,
 } from "@/types/finance";
 import {
@@ -108,10 +109,24 @@ export interface AccountingPosHistoryInput {
   periodTo?: string;
   totalItemsSold?: number;
   totalSales: number;
+  hasWorkPeriod?: boolean;
+  hasItemSales?: boolean;
+  cashAmount?: number;
+  codePosAmount?: number;
+  cardAmount?: number;
+  bankTransferAmount?: number;
+  creditAmount?: number;
+  collectedAmount?: number;
+  ticketCount?: number;
+  orderCount?: number;
+  voidCount?: number;
+  voidAmount?: number;
   paymentMethods?: {
     cash?: number;
     mobileMoney?: number;
     card?: number;
+    bankTransfer?: number;
+    credit?: number;
   };
 }
 
@@ -134,6 +149,7 @@ export interface AccountingDataset {
   receipts: Receipt[];
   roomsData: AccountingRoomInput[];
   dayClosures?: DayClosure[];
+  posCredits?: PosCredit[];
 }
 
 export type NormalizedPaymentMethod =
@@ -205,7 +221,7 @@ export type AgingBucket = "current" | "1-30" | "31-60" | "60+";
 
 export interface ReceivableItem {
   id: string;
-  source: "Room Booking" | "Invoice" | "Conference" | "Sauna";
+  source: "Room Booking" | "Invoice" | "Conference" | "Sauna" | "POS Credit (IDENI)";
   guestOrClient: string;
   reference: string;
   serviceDate: string;
@@ -216,6 +232,10 @@ export interface ReceivableItem {
   daysOverdue: number;
   agingBucket: AgingBucket;
   status: string;
+  posCreditId?: string;
+  posCreditSource?: PosCredit["source"];
+  phone?: string;
+  roomNumber?: string;
 }
 
 export interface AuditAlert {
@@ -470,6 +490,7 @@ export function computeFinancialSnapshot(
   const invoices = data.invoices || [];
   const receipts = data.receipts || [];
   const roomsData = data.roomsData || [];
+  const posCredits = data.posCredits || [];
 
   // Bookings settled via official invoice receipts (prevents double-counting)
   const invoicedBookingIds = new Set<string>(
@@ -647,37 +668,123 @@ export function computeFinancialSnapshot(
     }
   }
 
-  // 1f. Dining & Bar POS sales in period (strictly from persisted dailySalesHistory — never mock fallback)
+  // 1f. Dining & Bar POS sales in period (uses Work Period Cash/CODE-POS split when available; excludes unpaid IDENI Credit!)
   const posRows = dailySalesHistory.filter((h) => isIsoInRange(h.date, range.start, range.end));
   let diningPosCash = 0;
   for (const h of posRows) {
-    const amt = Math.max(0, Number(h.totalSales) || 0);
-    if (amt > 0) {
-      diningPosCash += amt;
-      if (h.paymentMethods && (h.paymentMethods.cash || h.paymentMethods.mobileMoney || h.paymentMethods.card)) {
-        const pmCash = Math.max(0, Number(h.paymentMethods.cash) || 0);
-        const pmMomo = Math.max(0, Number(h.paymentMethods.mobileMoney) || 0);
-        const pmCard = Math.max(0, Number(h.paymentMethods.card) || 0);
-        const splitSum = pmCash + pmMomo + pmCard;
-        if (splitSum > 0) {
+    const grossAmt = Math.max(0, Number(h.totalSales) || 0);
+    const hasWp =
+      Boolean(h.hasWorkPeriod) ||
+      Number(h.creditAmount || 0) > 0 ||
+      h.collectedAmount !== undefined;
+    const creditAmt = hasWp ? Math.max(0, Number(h.creditAmount ?? h.paymentMethods?.credit ?? 0) || 0) : 0;
+    const collectedAmt = hasWp
+      ? Math.max(0, Number(h.collectedAmount ?? Math.max(0, grossAmt - creditAmt)) || 0)
+      : grossAmt;
+
+    if (collectedAmt > 0) {
+      diningPosCash += collectedAmt;
+      const pmCash = Math.max(0, Number(h.cashAmount ?? h.paymentMethods?.cash ?? 0) || 0);
+      const pmMomo = Math.max(0, Number(h.codePosAmount ?? h.paymentMethods?.mobileMoney ?? 0) || 0);
+      const pmCard = Math.max(0, Number(h.cardAmount ?? h.paymentMethods?.card ?? 0) || 0);
+      const pmBank = Math.max(0, Number(h.bankTransferAmount ?? h.paymentMethods?.bankTransfer ?? 0) || 0);
+      const splitSum = pmCash + pmMomo + pmCard + pmBank;
+      const refStr = h.periodFrom && h.periodTo ? `${h.periodFrom}–${h.periodTo}` : h.date;
+      const isoDate = extractIsoDate(h.date) || range.start;
+
+      if (splitSum > 0) {
+        if (pmCash > 0) {
           addPmInflow("Cash", pmCash);
+          inflowEntries.push({
+            id: `pos-cash-${h.date}-${h.periodFrom || ""}`,
+            date: isoDate,
+            stream: "Dining & Bar (POS)",
+            description: `SimbaPOS Cash Sales${h.ticketCount ? ` (${h.ticketCount} tickets)` : ""}`,
+            reference: refStr,
+            paymentMethod: "Cash",
+            amount: pmCash,
+          });
+        }
+        if (pmMomo > 0) {
           addPmInflow("Mobile Money", pmMomo);
+          inflowEntries.push({
+            id: `pos-momo-${h.date}-${h.periodFrom || ""}`,
+            date: isoDate,
+            stream: "Dining & Bar (POS)",
+            description: `SimbaPOS CODE/POS Sales${h.ticketCount ? ` (${h.ticketCount} tickets)` : ""}`,
+            reference: refStr,
+            paymentMethod: "Mobile Money",
+            amount: pmMomo,
+          });
+        }
+        if (pmCard > 0) {
           addPmInflow("Card", pmCard);
-          if (amt > splitSum) addPmInflow("Cash", amt - splitSum);
-        } else {
-          addPmInflow("Cash", amt);
+          inflowEntries.push({
+            id: `pos-card-${h.date}-${h.periodFrom || ""}`,
+            date: isoDate,
+            stream: "Dining & Bar (POS)",
+            description: `SimbaPOS Card Sales`,
+            reference: refStr,
+            paymentMethod: "Card",
+            amount: pmCard,
+          });
+        }
+        if (pmBank > 0) {
+          addPmInflow("Bank Transfer", pmBank);
+          inflowEntries.push({
+            id: `pos-bank-${h.date}-${h.periodFrom || ""}`,
+            date: isoDate,
+            stream: "Dining & Bar (POS)",
+            description: `SimbaPOS Bank Transfer Sales`,
+            reference: refStr,
+            paymentMethod: "Bank Transfer",
+            amount: pmBank,
+          });
+        }
+        if (collectedAmt > splitSum) {
+          const remainder = collectedAmt - splitSum;
+          addPmInflow("Cash", remainder);
+          inflowEntries.push({
+            id: `pos-other-${h.date}-${h.periodFrom || ""}`,
+            date: isoDate,
+            stream: "Dining & Bar (POS)",
+            description: `SimbaPOS Other Collected Sales`,
+            reference: refStr,
+            paymentMethod: "Cash",
+            amount: remainder,
+          });
         }
       } else {
-        addPmInflow("Cash", amt);
+        addPmInflow("Cash", collectedAmt);
+        inflowEntries.push({
+          id: `pos-${h.date}-${h.periodFrom || ""}`,
+          date: isoDate,
+          stream: "Dining & Bar (POS)",
+          description: `SimbaPOS Sales${h.totalItemsSold ? ` (${h.totalItemsSold} items)` : ""}`,
+          reference: refStr,
+          paymentMethod: "Cash",
+          amount: collectedAmt,
+        });
       }
+    }
+  }
+
+  // 1f-ii. POS Credit (IDENI) Payments Collected in Period (counted as cash on collection date; zero accrual double-count!)
+  for (const credit of posCredits) {
+    for (const pay of credit.payments || []) {
+      const payAmt = Math.max(0, Number(pay.amount) || 0);
+      if (payAmt <= 0 || !isIsoInRange(pay.date, range.start, range.end)) continue;
+      if (pay.paymentMethod === "ADVANCE_CREDIT") continue; // Already counted when advance was deposited!
+      diningPosCash += payAmt;
+      addPmInflow(pay.paymentMethod, payAmt);
       inflowEntries.push({
-        id: `pos-${h.date}-${h.periodFrom || ""}`,
-        date: extractIsoDate(h.date) || range.start,
+        id: `poscr-pay-${credit.id}-${pay.id}`,
+        date: extractIsoDate(pay.date) || range.start,
         stream: "Dining & Bar (POS)",
-        description: `SimbaPOS Sales${h.totalItemsSold ? ` (${h.totalItemsSold} items)` : ""}`,
-        reference: h.periodFrom && h.periodTo ? `${h.periodFrom}–${h.periodTo}` : h.date,
-        paymentMethod: "Cash",
-        amount: amt,
+        description: `POS Credit (IDENI) Collected — ${pay.paidBy || credit.customerName}`,
+        reference: pay.reference || credit.id,
+        paymentMethod: normalizePaymentMethod(pay.paymentMethod),
+        amount: payAmt,
       });
     }
   }
@@ -837,7 +944,13 @@ export function computeFinancialSnapshot(
       .filter((c) => isIsoInRange(c.date, range.start, range.end))
       .reduce((sum, c) => sum + getEventEarnedAmount(c), 0) + advConferenceEarned;
 
-  const diningEarned = diningPosCash + advDiningEarned;
+  // Earned Dining & Bar (Accrual): full POS sales earned in period (Cash + CODE/POS + IDENI) + manual credits + advance dining
+  // Collecting an old IDENI credit later hits Cash Flow only, never double-counted as new Accrual revenue!
+  const posGrossEarned = posRows.reduce((sum, h) => sum + Math.max(0, Number(h.totalSales) || 0), 0);
+  const manualPosCreditsEarned = posCredits
+    .filter((c) => c.source === "manual" && isIsoInRange(c.date, range.start, range.end))
+    .reduce((sum, c) => sum + Math.max(0, Number(c.totalAmount) || 0), 0);
+  const diningEarned = posGrossEarned + manualPosCreditsEarned + advDiningEarned;
   const otherEarned = otherRevenueCash + advOtherEarned;
 
   // Non-booking official invoices earned in period (avoid double counting room bookings)
@@ -1026,6 +1139,32 @@ export function computeFinancialSnapshot(
     });
   }
 
+  // Unpaid POS Credits (IDENI) — auto-synced from Work Period Reports or split/manual bar credits
+  for (const c of posCredits) {
+    const balance = Math.max(0, Number(c.balanceDue) || Math.max(0, (Number(c.totalAmount) || 0) - (Number(c.paidAmount) || 0)));
+    if (balance <= 0) continue;
+    const svcDate = extractIsoDate(c.date) || todayIso;
+    const daysOverdue = Math.max(0, diffDaysIso(svcDate, todayIso));
+    receivableItems.push({
+      id: `ar-poscr-${c.id}`,
+      source: "POS Credit (IDENI)",
+      guestOrClient: c.roomNumber ? `${c.customerName} (${c.roomNumber})` : c.customerName,
+      reference: c.id,
+      serviceDate: svcDate,
+      dueDate: svcDate,
+      totalAmount: Number(c.totalAmount) || 0,
+      paidAmount: Number(c.paidAmount) || 0,
+      balanceDue: balance,
+      daysOverdue,
+      agingBucket: classifyAgingBucket(daysOverdue),
+      status: c.status || "Unpaid",
+      posCreditId: c.id,
+      posCreditSource: c.source,
+      phone: c.phone,
+      roomNumber: c.roomNumber,
+    });
+  }
+
   receivableItems.sort((a, b) => b.daysOverdue - a.daysOverdue || b.balanceDue - a.balanceDue);
 
   const byBucket: Record<AgingBucket, { count: number; amount: number }> = {
@@ -1039,6 +1178,7 @@ export function computeFinancialSnapshot(
     Invoice: { count: 0, amount: 0 },
     Conference: { count: 0, amount: 0 },
     Sauna: { count: 0, amount: 0 },
+    "POS Credit (IDENI)": { count: 0, amount: 0 },
   };
 
   let totalReceivables = 0;
@@ -1095,6 +1235,28 @@ export function computeFinancialSnapshot(
       detail:
         "Sauna or conference bookings marked 'Partially Paid' without a recorded paid amount are counted as RWF 0 collected until verified (no 50% estimate is invented).",
       actionTab: "receivables",
+    });
+  }
+
+  if (bySource["POS Credit (IDENI)"].amount > 0) {
+    auditAlerts.push({
+      id: "open-pos-credits",
+      severity: "warning",
+      title: `RWF ${bySource["POS Credit (IDENI)"].amount.toLocaleString()} open in POS Credit / IDENI (${bySource["POS Credit (IDENI)"].count} account${bySource["POS Credit (IDENI)"].count > 1 ? "s" : ""})`,
+      detail: "Customers took Dining/Bar goods on credit (IDENI). Follow up and record collections in Receivables so cash flow stays reconciled.",
+      actionTab: "receivables",
+    });
+  }
+
+  const periodVoidAmt = posRows.reduce((s, h) => s + Math.max(0, Number(h.voidAmount) || 0), 0);
+  const periodVoidCount = posRows.reduce((s, h) => s + Math.max(0, Number(h.voidCount) || 0), 0);
+  if (periodVoidAmt > 0) {
+    auditAlerts.push({
+      id: "pos-voids-audit",
+      severity: "info",
+      title: `SimbaPOS recorded ${periodVoidCount} voided order(s) totaling RWF ${periodVoidAmt.toLocaleString()} in this period`,
+      detail: "Review POS Work Period voids on the Cashier report for loss-prevention and staff audit.",
+      actionTab: "overview",
     });
   }
 

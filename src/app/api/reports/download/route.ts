@@ -59,10 +59,12 @@ export async function GET(req: Request) {
       }
     };
 
-    const [saunaRows, advanceRows, receiptRows] = await Promise.all([
+    const [saunaRows, advanceRows, receiptRows, dailyPosRows, posCreditRows] = await Promise.all([
       safeRows('SaunaBookings'),
       safeRows('CustomerAdvances'),
       safeRows('Receipts'),
+      safeRows('DailyReports'),
+      safeRows('PosCredits'),
     ]);
 
     const invoicedBookingIds = new Set<string>(
@@ -79,7 +81,7 @@ export async function GET(req: Request) {
       const status = row.get('Status') || '';
       const bookingId = String(row.get('BookingID') || '').trim();
       if (status !== 'Cancelled' && !invoicedBookingIds.has(bookingId)) {
-        const payDate = extractIsoDate(row.get('AdvanceDate') || row.get('CheckInDate') || row.get('CheckIn')) || '';
+        const payDate = extractIsoDate(row.get('AdvanceDate') || row.get('CreatedAt') || row.get('CheckInDate') || row.get('CheckIn')) || '';
         if (!matchesRange(payDate)) return;
         const roomType = row.get('RoomType') || '';
         const guestName = row.get('GuestName') || '';
@@ -185,6 +187,59 @@ export async function GET(req: Request) {
           csv += csvRow([date, 'Cash Inflow', 'Conference/Event', paymentMethod, row.get('EventID') || '', `${eventType} - ${contact} (${status}, ${paymentStatus})`, collected]);
         }
       }
+    });
+
+    // Dining & Bar POS (Collected only — excludes unpaid IDENI credit)
+    dailyPosRows.forEach((row: any) => {
+      const dateStr = extractIsoDate(row.get('Date')) || '';
+      if (!matchesRange(dateStr)) return;
+      const totalSales = parseFloat(row.get('TotalSales') || '0') || 0;
+      const hasWp = String(row.get('HasWorkPeriod') || '').toLowerCase() === 'true';
+      const cashAmt = parseFloat(row.get('CashAmount') || '0') || 0;
+      const codePosAmt = parseFloat(row.get('CodePosAmount') || '0') || 0;
+      const cardAmt = parseFloat(row.get('CardAmount') || '0') || 0;
+      const bankAmt = parseFloat(row.get('BankTransferAmount') || '0') || 0;
+      const creditAmt = parseFloat(row.get('CreditAmount') || '0') || 0;
+      const rawCollected = row.get('CollectedAmount');
+      const collected = hasWp
+        ? rawCollected !== undefined && rawCollected !== ''
+          ? parseFloat(rawCollected) || 0
+          : Math.max(0, totalSales - creditAmt)
+        : totalSales;
+
+      if (hasWp && (cashAmt > 0 || codePosAmt > 0 || cardAmt > 0 || bankAmt > 0)) {
+        if (cashAmt > 0) csv += csvRow([dateStr, 'Cash Inflow', 'Dining & Bar (POS)', 'Cash', `POS-${dateStr}`, 'SimbaPOS Cash Sales', cashAmt]);
+        if (codePosAmt > 0) csv += csvRow([dateStr, 'Cash Inflow', 'Dining & Bar (POS)', 'Mobile Money', `POS-${dateStr}`, 'SimbaPOS CODE/POS Sales', codePosAmt]);
+        if (cardAmt > 0) csv += csvRow([dateStr, 'Cash Inflow', 'Dining & Bar (POS)', 'Card', `POS-${dateStr}`, 'SimbaPOS Card Sales', cardAmt]);
+        if (bankAmt > 0) csv += csvRow([dateStr, 'Cash Inflow', 'Dining & Bar (POS)', 'Bank Transfer', `POS-${dateStr}`, 'SimbaPOS Bank Sales', bankAmt]);
+      } else if (collected > 0) {
+        csv += csvRow([dateStr, 'Cash Inflow', 'Dining & Bar (POS)', 'Cash', `POS-${dateStr}`, 'SimbaPOS Sales', collected]);
+      }
+    });
+
+    // POS Credit (IDENI) Payments Collected in Range
+    posCreditRows.forEach((row: any) => {
+      const creditId = String(row.get('CreditID') || '').trim();
+      const customerName = String(row.get('CustomerName') || 'POS Credit').replace(/^'/, '');
+      let payments: any[] = [];
+      try {
+        const parsed = JSON.parse(row.get('PaymentsJson') || '[]');
+        if (Array.isArray(parsed)) payments = parsed;
+      } catch {}
+      payments.forEach((p: any) => {
+        const payDate = extractIsoDate(p.date) || '';
+        const amt = parseFloat(String(p.amount || 0)) || 0;
+        if (!matchesRange(payDate) || amt <= 0) return;
+        csv += csvRow([
+          payDate,
+          'Cash Inflow',
+          'POS Credit (IDENI) Collection',
+          p.paymentMethod || 'Cash',
+          p.reference || creditId,
+          `${p.paidBy || customerName}${p.note ? ` - ${p.note}` : ''}`,
+          amt,
+        ]);
+      });
     });
 
     // Other Revenues

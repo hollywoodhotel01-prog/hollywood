@@ -223,7 +223,7 @@ export default function BookingsManagementPage() {
       paymentMethod: form.paymentMethod,
       paymentStatus: form.paymentStatus,
       advancePaid,
-      advanceDate: form.advanceDate || form.checkIn,
+      advanceDate: advancePaid > 0 ? (form.advanceDate || getTodayIso()) : "",
       status: form.status || "Pending",
     });
     setAddModal(false);
@@ -550,7 +550,7 @@ export default function BookingsManagementPage() {
           : currentAdv
       ),
       paymentMethod: booking.paymentMethod || "Cash",
-      advanceDate: booking.advanceDate || getTodayIso(),
+      advanceDate: currentAdv > 0 && booking.advanceDate ? booking.advanceDate : getTodayIso(),
     });
   };
 
@@ -2636,7 +2636,7 @@ export default function BookingsManagementPage() {
                       paymentStatus: finalStatus,
                       advancePaid: finalAdv,
                       paymentMethod: roomPaymentForm.paymentMethod,
-                      advanceDate: roomPaymentForm.advanceDate || getTodayIso(),
+                      advanceDate: finalAdv > 0 ? (roomPaymentForm.advanceDate || getTodayIso()) : "",
                     });
                     setRoomPaymentModal(null);
                   }}

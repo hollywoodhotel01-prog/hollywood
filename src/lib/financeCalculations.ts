@@ -79,6 +79,7 @@ export const HOTEL_SERVICE_PRESETS: ServicePreset[] = [
   { id: "DR-01", name: "Deluxe Room (Nightly)", category: "Accommodation", unit_price: 120000, tax_rate_percent: 18 },
   { id: "ER-01", name: "Executive Suite (Nightly)", category: "Accommodation", unit_price: 200000, tax_rate_percent: 18 },
   { id: "ST-01", name: "Presidential Suite (Nightly)", category: "Accommodation", unit_price: 250000, tax_rate_percent: 18 },
+  { id: "EC-01", name: "Economy Room (Nightly)", category: "Accommodation", unit_price: 30000, tax_rate_percent: 18 },
   { id: "CH-01", name: "Conference Hall Rental (Full Day)", category: "Conference", unit_price: 350000, tax_rate_percent: 18 },
   { id: "CH-02", name: "Conference Hall Rental (Half Day)", category: "Conference", unit_price: 200000, tax_rate_percent: 18 },
   { id: "CAT-01", name: "Executive Catering / Buffet (Per Person)", category: "Dining", unit_price: 25000, tax_rate_percent: 18 },

@@ -39,7 +39,7 @@ import {
 import { useHotel } from "@/context/HotelContext";
 import { useFinance } from "@/context/FinanceContext";
 import { useLanguage } from "@/context/LanguageContext";
-import { AdvanceConsumptionDepartment, CustomerAdvance } from "@/types/finance";
+import { AdvanceConsumptionDepartment, CustomerAdvance, PosCredit } from "@/types/finance";
 import {
   AgingBucket,
   OTHER_REVENUE_SOURCES,
@@ -188,6 +188,10 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
     recordAdvanceConsumption,
     refundCustomerAdvance,
     deleteCustomerAdvance,
+    posCredits,
+    addPosCredit,
+    splitPosCredit,
+    collectPosCreditPayment,
     roomsData,
     dayClosures,
     closeBusinessDay,
@@ -249,6 +253,7 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
           receipts,
           roomsData,
           dayClosures,
+          posCredits,
         },
         period,
         selectedDate,
@@ -266,6 +271,7 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
       receipts,
       roomsData,
       dayClosures,
+      posCredits,
       period,
       selectedDate,
       lang,
@@ -328,6 +334,7 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
         receipts,
         roomsData,
         dayClosures,
+        posCredits,
       },
       "today",
       selectedDate,
@@ -348,6 +355,7 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
     receipts,
     roomsData,
     dayClosures,
+    posCredits,
     selectedDate,
     lang,
   ]);
@@ -405,6 +413,123 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
     total: number;
   } | null>(null);
   const [verifyPartialAmount, setVerifyPartialAmount] = useState("");
+
+  // ── POS Credit (IDENI) Follow-up & Collection Modals ───────────────────
+  const [collectingCredit, setCollectingCredit] = useState<PosCredit | null>(null);
+  const [collectCreditForm, setCollectCreditForm] = useState({
+    amount: "",
+    paymentMethod: "Cash",
+    date: todayIso,
+    paidBy: "",
+    reference: "",
+    note: "",
+  });
+  const [splittingCredit, setSplittingCredit] = useState<PosCredit | null>(null);
+  const [splitCreditForm, setSplitCreditForm] = useState({
+    customerName: "",
+    phone: "",
+    roomNumber: "",
+    amount: "",
+    notes: "",
+  });
+  const [showAddCreditModal, setShowAddCreditModal] = useState(false);
+  const [addCreditForm, setAddCreditForm] = useState({
+    customerName: "",
+    phone: "",
+    roomNumber: "",
+    amount: "",
+    date: todayIso,
+    notes: "",
+  });
+  const [creditHistoryTarget, setCreditHistoryTarget] = useState<PosCredit | null>(null);
+  const [creditBusy, setCreditBusy] = useState(false);
+  const [creditError, setCreditError] = useState<string | null>(null);
+  const [showSettledCredits, setShowSettledCredits] = useState(false);
+
+  const settledPosCredits = useMemo(
+    () => posCredits.filter((c) => c.status === "Paid" && c.totalAmount > 0),
+    [posCredits]
+  );
+
+  const handleCollectCreditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!collectingCredit) return;
+    const amt = parseFloat(collectCreditForm.amount) || 0;
+    if (amt <= 0) return;
+    setCreditBusy(true);
+    setCreditError(null);
+    try {
+      await collectPosCreditPayment({
+        id: collectingCredit.id,
+        amount: amt,
+        paymentMethod: collectCreditForm.paymentMethod,
+        date: collectCreditForm.date || todayIso,
+        paidBy: collectCreditForm.paidBy.trim() || undefined,
+        reference: collectCreditForm.reference.trim() || undefined,
+        note: collectCreditForm.note.trim() || undefined,
+      });
+      setCollectingCredit(null);
+    } catch (err: unknown) {
+      setCreditError(err instanceof Error ? err.message : "Failed to record collection.");
+    } finally {
+      setCreditBusy(false);
+    }
+  };
+
+  const handleSplitCreditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!splittingCredit) return;
+    const amt = parseFloat(splitCreditForm.amount) || 0;
+    if (!splitCreditForm.customerName.trim() || amt <= 0) return;
+    setCreditBusy(true);
+    setCreditError(null);
+    try {
+      await splitPosCredit({
+        parentId: splittingCredit.id,
+        customerName: splitCreditForm.customerName.trim(),
+        phone: splitCreditForm.phone.trim() || undefined,
+        roomNumber: splitCreditForm.roomNumber.trim() || undefined,
+        amount: amt,
+        notes: splitCreditForm.notes.trim() || undefined,
+      });
+      setSplittingCredit(null);
+    } catch (err: unknown) {
+      setCreditError(err instanceof Error ? err.message : "Failed to assign debtor.");
+    } finally {
+      setCreditBusy(false);
+    }
+  };
+
+  const handleAddCreditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = parseFloat(addCreditForm.amount) || 0;
+    if (!addCreditForm.customerName.trim() || amt <= 0) return;
+    setCreditBusy(true);
+    setCreditError(null);
+    try {
+      await addPosCredit({
+        customerName: addCreditForm.customerName.trim(),
+        phone: addCreditForm.phone.trim() || undefined,
+        roomNumber: addCreditForm.roomNumber.trim() || undefined,
+        totalAmount: amt,
+        date: addCreditForm.date || todayIso,
+        notes: addCreditForm.notes.trim() || undefined,
+      });
+      setShowAddCreditModal(false);
+      setAddCreditForm({
+        customerName: "",
+        phone: "",
+        roomNumber: "",
+        amount: "",
+        date: todayIso,
+        notes: "",
+      });
+    } catch (err: unknown) {
+      setCreditError(err instanceof Error ? err.message : "Failed to create POS credit.");
+    } finally {
+      setCreditBusy(false);
+    }
+  };
 
   // ── Advances Modals & Filter ───────────────────────────────────────────
   const [advanceFilter, setAdvanceFilter] = useState<"active" | "period" | "all">("active");
@@ -574,6 +699,7 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
     if (applied <= 0) return;
 
     const settleDate = applyBillForm.date || selectedDate;
+    const isPosCreditTarget = target.source === "POS Credit (IDENI)";
     const targetType: "booking" | "conference" | "sauna" | "invoice" =
       target.source === "Room Booking"
         ? "booking"
@@ -588,16 +714,26 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
     // 1. Deduct from Advance Folio with structured bill_settlement audit link
     await recordAdvanceConsumption(applyingAdvance.id, applied, {
       mode: "bill_settlement",
-      department: "Bill Settlement",
+      department: isPosCreditTarget ? "Dining & Bar" : "Bill Settlement",
       date: settleDate,
       reason: applyBillForm.note.trim() || `Applied credit to ${target.source} ${target.reference}`,
-      targetType,
+      targetType: isPosCreditTarget ? undefined : targetType,
       targetId: rawTargetId,
       targetLabel: `${target.source} ${target.reference} (${target.guestOrClient})`,
     });
 
     // 2. Apply credit directly onto the open bill (reduces AR; zero duplicate cash in accountingEngine!)
-    if (targetType === "booking") {
+    if (isPosCreditTarget && target.posCreditId) {
+      await collectPosCreditPayment({
+        id: target.posCreditId,
+        amount: applied,
+        paymentMethod: "ADVANCE_CREDIT",
+        date: settleDate,
+        paidBy: applyingAdvance.guestName,
+        reference: `ADV-${applyingAdvance.id}`,
+        note: applyBillForm.note.trim() || `Settled from Customer Advance ${applyingAdvance.id}`,
+      });
+    } else if (targetType === "booking") {
       const booking = bookings.find((b) => b.id === rawTargetId);
       if (booking) {
         const nextPaid = getBookingCollectedAmount(booking) + applied;
@@ -1734,6 +1870,58 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                 </table>
               </div>
             </div>
+
+            {/* Settled POS Credits (IDENI) Audit History */}
+            {settledPosCredits.length > 0 && (
+              <div className="bg-white rounded-3xl border-2 border-gray-100 overflow-hidden shadow-xs">
+                <button
+                  type="button"
+                  onClick={() => setShowSettledCredits((v) => !v)}
+                  className="w-full px-5 py-4 flex items-center justify-between text-left hover:bg-gray-50 transition-colors cursor-pointer"
+                >
+                  <div>
+                    <h4 className="text-sm font-black text-black">
+                      Settled POS Credits / IDENI ({settledPosCredits.length})
+                    </h4>
+                    <p className="text-xs text-gray-500">
+                      Fully collected bar &amp; restaurant credits with payment dates and channels
+                    </p>
+                  </div>
+                  <span className="text-xs font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-xl">
+                    {showSettledCredits ? "Hide" : "View History"}
+                  </span>
+                </button>
+                {showSettledCredits && (
+                  <div className="border-t border-gray-100 divide-y divide-gray-100">
+                    {settledPosCredits.map((c) => (
+                      <div key={c.id} className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                        <div>
+                          <p className="font-bold text-black">
+                            {c.customerName}
+                            <span className="ml-2 font-mono text-[10px] text-gray-400">{c.id}</span>
+                          </p>
+                          <p className="text-[11px] text-gray-500">
+                            Credit Date: {c.date} · {c.payments.length} payment(s) collected
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="font-black text-emerald-700 tabular-nums">
+                            RWF {c.paidAmount.toLocaleString()} Collected
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setCreditHistoryTarget(c)}
+                            className="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-black font-bold text-[11px] cursor-pointer"
+                          >
+                            View Log
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -2250,21 +2438,40 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                     Total Unpaid Balances: <strong className="text-red-600">RWF {receivables.totalReceivables.toLocaleString()}</strong>
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {(["ALL", "Room Booking", "Invoice", "Conference", "Sauna"] as const).map((src) => (
-                    <button
-                      key={src}
-                      type="button"
-                      onClick={() => setArSourceFilter(src)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-                        arSourceFilter === src
-                          ? "bg-black text-gold"
-                          : "bg-gray-100 text-gray-600 hover:text-black"
-                      }`}
-                    >
-                      {src === "ALL" ? "All Sources" : src}
-                    </button>
-                  ))}
+                <div className="flex flex-wrap items-center gap-2">
+                  {(["ALL", "POS Credit (IDENI)", "Room Booking", "Invoice", "Conference", "Sauna"] as const).map((src) => {
+                    const srcCount =
+                      src === "ALL"
+                        ? receivables.items.length
+                        : receivables.bySource[src]?.count || 0;
+                    return (
+                      <button
+                        key={src}
+                        type="button"
+                        onClick={() => setArSourceFilter(src)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                          arSourceFilter === src
+                            ? "bg-black text-gold"
+                            : src === "POS Credit (IDENI)" && srcCount > 0
+                            ? "bg-amber-100 text-amber-900 hover:bg-amber-200"
+                            : "bg-gray-100 text-gray-600 hover:text-black"
+                        }`}
+                      >
+                        {src === "ALL" ? "All Sources" : src}
+                        {srcCount > 0 ? ` (${srcCount})` : ""}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreditError(null);
+                      setShowAddCreditModal(true);
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black transition-colors cursor-pointer"
+                  >
+                    <Plus size={13} /> Record Credit
+                  </button>
                 </div>
               </div>
 
@@ -2306,17 +2513,75 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                           <p className="text-[10px] text-gray-400">of {item.totalAmount.toLocaleString()}</p>
                         </div>
                       </div>
-                      <div className="flex justify-end">
-                        <Link
-                          href={
-                            item.source === "Invoice"
-                              ? `/${lang}/dashboard/invoices`
-                              : `/${lang}/dashboard/bookings`
-                          }
-                          className="px-3.5 py-2 rounded-xl bg-black hover:bg-gold hover:text-black text-white font-bold text-xs transition-colors"
-                        >
-                          Settle Account →
-                        </Link>
+                      <div className="flex flex-wrap justify-end gap-2">
+                        {item.source === "POS Credit (IDENI)" && item.posCreditId ? (
+                          (() => {
+                            const creditObj = posCredits.find((c) => c.id === item.posCreditId);
+                            if (!creditObj) return null;
+                            return (
+                              <>
+                                {creditObj.source === "pos_work_period" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setCreditError(null);
+                                      setSplittingCredit(creditObj);
+                                      setSplitCreditForm({
+                                        customerName: "",
+                                        phone: "",
+                                        roomNumber: "",
+                                        amount: "",
+                                        notes: "",
+                                      });
+                                    }}
+                                    className="px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold text-xs cursor-pointer"
+                                  >
+                                    Assign Guest
+                                  </button>
+                                )}
+                                {creditObj.payments.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setCreditHistoryTarget(creditObj)}
+                                    className="px-3 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-black font-bold text-xs cursor-pointer"
+                                  >
+                                    History ({creditObj.payments.length})
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCreditError(null);
+                                    setCollectingCredit(creditObj);
+                                    setCollectCreditForm({
+                                      amount: String(creditObj.balanceDue),
+                                      paymentMethod: "Cash",
+                                      date: todayIso,
+                                      paidBy:
+                                        creditObj.source === "pos_work_period" ? "" : creditObj.customerName,
+                                      reference: "",
+                                      note: "",
+                                    });
+                                  }}
+                                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs cursor-pointer"
+                                >
+                                  Collect Payment
+                                </button>
+                              </>
+                            );
+                          })()
+                        ) : (
+                          <Link
+                            href={
+                              item.source === "Invoice"
+                                ? `/${lang}/dashboard/invoices`
+                                : `/${lang}/dashboard/bookings`
+                            }
+                            className="px-3.5 py-2 rounded-xl bg-black hover:bg-gold hover:text-black text-white font-bold text-xs transition-colors"
+                          >
+                            Settle Account →
+                          </Link>
+                        )}
                       </div>
                     </div>
                   ))
@@ -2379,16 +2644,75 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                             </span>
                           </td>
                           <td className="px-5 py-3.5 text-right">
-                            <Link
-                              href={
-                                item.source === "Invoice"
-                                  ? `/${lang}/dashboard/invoices`
-                                  : `/${lang}/dashboard/bookings`
-                              }
-                              className="px-2.5 py-1 rounded-lg bg-black hover:bg-gold hover:text-black text-white font-bold text-[11px] transition-colors inline-block"
-                            >
-                              Settle →
-                            </Link>
+                            {item.source === "POS Credit (IDENI)" && item.posCreditId ? (
+                              (() => {
+                                const creditObj = posCredits.find((c) => c.id === item.posCreditId);
+                                if (!creditObj) return null;
+                                return (
+                                  <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                                    {creditObj.source === "pos_work_period" && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setCreditError(null);
+                                          setSplittingCredit(creditObj);
+                                          setSplitCreditForm({
+                                            customerName: "",
+                                            phone: "",
+                                            roomNumber: "",
+                                            amount: "",
+                                            notes: "",
+                                          });
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold text-[11px] cursor-pointer"
+                                        title="Assign part or all of this IDENI batch to a named guest"
+                                      >
+                                        Assign Guest
+                                      </button>
+                                    )}
+                                    {creditObj.payments.length > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setCreditHistoryTarget(creditObj)}
+                                        className="px-2 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-[11px] cursor-pointer"
+                                      >
+                                        Log ({creditObj.payments.length})
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCreditError(null);
+                                        setCollectingCredit(creditObj);
+                                        setCollectCreditForm({
+                                          amount: String(creditObj.balanceDue),
+                                          paymentMethod: "Cash",
+                                          date: todayIso,
+                                          paidBy:
+                                            creditObj.source === "pos_work_period" ? "" : creditObj.customerName,
+                                          reference: "",
+                                          note: "",
+                                        });
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px] cursor-pointer"
+                                    >
+                                      Collect →
+                                    </button>
+                                  </div>
+                                );
+                              })()
+                            ) : (
+                              <Link
+                                href={
+                                  item.source === "Invoice"
+                                    ? `/${lang}/dashboard/invoices`
+                                    : `/${lang}/dashboard/bookings`
+                                }
+                                className="px-2.5 py-1 rounded-lg bg-black hover:bg-gold hover:text-black text-white font-bold text-[11px] transition-colors inline-block"
+                              >
+                                Settle →
+                              </Link>
+                            )}
                           </td>
                         </tr>
                       ))
@@ -2397,6 +2721,58 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                 </table>
               </div>
             </div>
+
+            {/* Settled POS Credits (IDENI) Audit History */}
+            {settledPosCredits.length > 0 && (
+              <div className="bg-white rounded-3xl border-2 border-gray-100 overflow-hidden shadow-xs">
+                <button
+                  type="button"
+                  onClick={() => setShowSettledCredits((v) => !v)}
+                  className="w-full px-5 py-4 flex items-center justify-between text-left hover:bg-gray-50 transition-colors cursor-pointer"
+                >
+                  <div>
+                    <h4 className="text-sm font-black text-black">
+                      Settled POS Credits / IDENI ({settledPosCredits.length})
+                    </h4>
+                    <p className="text-xs text-gray-500">
+                      Fully collected bar &amp; restaurant credits with payment dates and channels
+                    </p>
+                  </div>
+                  <span className="text-xs font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-xl">
+                    {showSettledCredits ? "Hide" : "View History"}
+                  </span>
+                </button>
+                {showSettledCredits && (
+                  <div className="border-t border-gray-100 divide-y divide-gray-100">
+                    {settledPosCredits.map((c) => (
+                      <div key={c.id} className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                        <div>
+                          <p className="font-bold text-black">
+                            {c.customerName}
+                            <span className="ml-2 font-mono text-[10px] text-gray-400">{c.id}</span>
+                          </p>
+                          <p className="text-[11px] text-gray-500">
+                            Credit Date: {c.date} · {c.payments.length} payment(s) collected
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="font-black text-emerald-700 tabular-nums">
+                            RWF {c.paidAmount.toLocaleString()} Collected
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setCreditHistoryTarget(c)}
+                            className="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-black font-bold text-[11px] cursor-pointer"
+                          >
+                            View Log
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -2719,6 +3095,58 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                 </table>
               </div>
             </div>
+
+            {/* Settled POS Credits (IDENI) Audit History */}
+            {settledPosCredits.length > 0 && (
+              <div className="bg-white rounded-3xl border-2 border-gray-100 overflow-hidden shadow-xs">
+                <button
+                  type="button"
+                  onClick={() => setShowSettledCredits((v) => !v)}
+                  className="w-full px-5 py-4 flex items-center justify-between text-left hover:bg-gray-50 transition-colors cursor-pointer"
+                >
+                  <div>
+                    <h4 className="text-sm font-black text-black">
+                      Settled POS Credits / IDENI ({settledPosCredits.length})
+                    </h4>
+                    <p className="text-xs text-gray-500">
+                      Fully collected bar &amp; restaurant credits with payment dates and channels
+                    </p>
+                  </div>
+                  <span className="text-xs font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-xl">
+                    {showSettledCredits ? "Hide" : "View History"}
+                  </span>
+                </button>
+                {showSettledCredits && (
+                  <div className="border-t border-gray-100 divide-y divide-gray-100">
+                    {settledPosCredits.map((c) => (
+                      <div key={c.id} className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                        <div>
+                          <p className="font-bold text-black">
+                            {c.customerName}
+                            <span className="ml-2 font-mono text-[10px] text-gray-400">{c.id}</span>
+                          </p>
+                          <p className="text-[11px] text-gray-500">
+                            Credit Date: {c.date} · {c.payments.length} payment(s) collected
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="font-black text-emerald-700 tabular-nums">
+                            RWF {c.paidAmount.toLocaleString()} Collected
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setCreditHistoryTarget(c)}
+                            className="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-black font-bold text-[11px] cursor-pointer"
+                          >
+                            View Log
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -3584,6 +4012,417 @@ export default function FinanceHub({ initialTab = "overview" }: FinanceHubProps)
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Collect Payment on POS Credit (IDENI) */}
+      {collectingCredit && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 print:hidden">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-7 w-full max-w-md max-h-[90dvh] overflow-y-auto shadow-2xl relative">
+            <button
+              type="button"
+              onClick={() => setCollectingCredit(null)}
+              className="absolute top-5 right-5 p-2 text-gray-400 hover:text-black rounded-full cursor-pointer"
+            >
+              <X size={20} />
+            </button>
+            <h3 className="text-xl font-black text-black mb-1">Collect POS Credit (IDENI)</h3>
+            <p className="text-xs text-gray-500 mb-4">
+              {collectingCredit.customerName} ({collectingCredit.id}) · Remaining Balance:{" "}
+              <strong className="text-red-600">RWF {collectingCredit.balanceDue.toLocaleString()}</strong>
+            </p>
+            {creditError && (
+              <div className="mb-3 p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700">
+                {creditError}
+              </div>
+            )}
+            <form onSubmit={handleCollectCreditSubmit} className="space-y-3.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                    Amount Collected (RWF) *
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    max={collectingCredit.balanceDue}
+                    value={collectCreditForm.amount}
+                    onChange={(e) => setCollectCreditForm({ ...collectCreditForm, amount: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 font-black text-black focus:outline-none focus:border-gold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                    Payment Method *
+                  </label>
+                  <select
+                    value={collectCreditForm.paymentMethod}
+                    onChange={(e) => setCollectCreditForm({ ...collectCreditForm, paymentMethod: e.target.value })}
+                    className="w-full px-3 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm font-bold text-black focus:outline-none focus:border-gold"
+                  >
+                    <option value="Cash">Cash</option>
+                    <option value="Mobile Money">Mobile Money (MoMo / CODE)</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Card">Card</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                    Collection Date *
+                  </label>
+                  <input
+                    required
+                    type="date"
+                    max={todayIso}
+                    value={collectCreditForm.date}
+                    onChange={(e) => setCollectCreditForm({ ...collectCreditForm, date: e.target.value })}
+                    className="w-full px-3 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm font-bold text-black focus:outline-none focus:border-gold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                    Paid By (Guest Name)
+                  </label>
+                  <input
+                    type="text"
+                    value={collectCreditForm.paidBy}
+                    onChange={(e) => setCollectCreditForm({ ...collectCreditForm, paidBy: e.target.value })}
+                    placeholder="e.g. Jean Paul"
+                    className="w-full px-3 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm font-semibold text-black focus:outline-none focus:border-gold"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                    Receipt / MoMo Ref
+                  </label>
+                  <input
+                    type="text"
+                    value={collectCreditForm.reference}
+                    onChange={(e) => setCollectCreditForm({ ...collectCreditForm, reference: e.target.value })}
+                    placeholder="Optional ref #"
+                    className="w-full px-3 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm text-black focus:outline-none focus:border-gold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                    Note
+                  </label>
+                  <input
+                    type="text"
+                    value={collectCreditForm.note}
+                    onChange={(e) => setCollectCreditForm({ ...collectCreditForm, note: e.target.value })}
+                    placeholder="e.g. Bar tab settled"
+                    className="w-full px-3 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm text-black focus:outline-none focus:border-gold"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 font-medium">
+                Collected cash/MoMo will automatically post to {collectCreditForm.date || todayIso}&apos;s Cash Flow &amp; Night Audit without double-counting earned POS revenue.
+              </p>
+              <div className="flex gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setCollectingCredit(null)}
+                  className="flex-1 py-2.5 rounded-xl font-bold border-2 border-gray-200 text-gray-600 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creditBusy}
+                  className="flex-1 py-2.5 rounded-xl font-black bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer disabled:opacity-50"
+                >
+                  {creditBusy ? "Saving..." : "Confirm Collection"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Assign / Split Named Guest from Daily SimbaPOS IDENI Batch */}
+      {splittingCredit && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 print:hidden">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-7 w-full max-w-md max-h-[90dvh] overflow-y-auto shadow-2xl relative">
+            <button
+              type="button"
+              onClick={() => setSplittingCredit(null)}
+              className="absolute top-5 right-5 p-2 text-gray-400 hover:text-black rounded-full cursor-pointer"
+            >
+              <X size={20} />
+            </button>
+            <h3 className="text-xl font-black text-black mb-1">Assign Guest to POS Credit</h3>
+            <p className="text-xs text-gray-500 mb-4">
+              Split part or all of <strong>{splittingCredit.id}</strong> (Unassigned:{" "}
+              <strong>RWF {splittingCredit.balanceDue.toLocaleString()}</strong>) to a named customer for individual follow-up. Total credit stays unchanged.
+            </p>
+            {creditError && (
+              <div className="mb-3 p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700">
+                {creditError}
+              </div>
+            )}
+            <form onSubmit={handleSplitCreditSubmit} className="space-y-3.5">
+              <div>
+                <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                  Customer / Guest Name *
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={splitCreditForm.customerName}
+                  onChange={(e) => setSplitCreditForm({ ...splitCreditForm, customerName: e.target.value })}
+                  placeholder="e.g. Eric Niyonsenga"
+                  className="w-full px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 font-bold text-black focus:outline-none focus:border-gold"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                    Amount Owed (RWF) *
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    max={splittingCredit.balanceDue}
+                    value={splitCreditForm.amount}
+                    onChange={(e) => setSplitCreditForm({ ...splitCreditForm, amount: e.target.value })}
+                    placeholder={String(splittingCredit.balanceDue)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 font-black text-black focus:outline-none focus:border-gold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                    Phone (Optional)
+                  </label>
+                  <input
+                    type="tel"
+                    value={splitCreditForm.phone}
+                    onChange={(e) => setSplitCreditForm({ ...splitCreditForm, phone: e.target.value })}
+                    placeholder="+250 78..."
+                    className="w-full px-3 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm text-black focus:outline-none focus:border-gold"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                    Room # (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={splitCreditForm.roomNumber}
+                    onChange={(e) => setSplitCreditForm({ ...splitCreditForm, roomNumber: e.target.value })}
+                    placeholder="e.g. Room 204"
+                    className="w-full px-3 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm text-black focus:outline-none focus:border-gold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                    Notes
+                  </label>
+                  <input
+                    type="text"
+                    value={splitCreditForm.notes}
+                    onChange={(e) => setSplitCreditForm({ ...splitCreditForm, notes: e.target.value })}
+                    placeholder="e.g. Dinner & drinks"
+                    className="w-full px-3 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm text-black focus:outline-none focus:border-gold"
+                  />
+                </div>
+              </div>
+              <div className="flex gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSplittingCredit(null)}
+                  className="flex-1 py-2.5 rounded-xl font-bold border-2 border-gray-200 text-gray-600 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creditBusy}
+                  className="flex-1 py-2.5 rounded-xl font-black bg-black hover:bg-gold hover:text-black text-white cursor-pointer disabled:opacity-50"
+                >
+                  {creditBusy ? "Assigning..." : "Assign Debtor"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Record Manual POS / Bar Credit */}
+      {showAddCreditModal && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 print:hidden">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-7 w-full max-w-md max-h-[90dvh] overflow-y-auto shadow-2xl relative">
+            <button
+              type="button"
+              onClick={() => setShowAddCreditModal(false)}
+              className="absolute top-5 right-5 p-2 text-gray-400 hover:text-black rounded-full cursor-pointer"
+            >
+              <X size={20} />
+            </button>
+            <h3 className="text-xl font-black text-black mb-1">Record Customer Credit (IDENI)</h3>
+            <p className="text-xs text-gray-500 mb-4">
+              Log a customer credit outside the SimbaPOS Work Period upload so the Accountant can follow up and collect it.
+            </p>
+            {creditError && (
+              <div className="mb-3 p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700">
+                {creditError}
+              </div>
+            )}
+            <form onSubmit={handleAddCreditSubmit} className="space-y-3.5">
+              <div>
+                <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                  Customer / Guest Name *
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={addCreditForm.customerName}
+                  onChange={(e) => setAddCreditForm({ ...addCreditForm, customerName: e.target.value })}
+                  placeholder="Full name or company"
+                  className="w-full px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 font-bold text-black focus:outline-none focus:border-gold"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                    Credit Amount (RWF) *
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    value={addCreditForm.amount}
+                    onChange={(e) => setAddCreditForm({ ...addCreditForm, amount: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 font-black text-black focus:outline-none focus:border-gold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                    Date *
+                  </label>
+                  <input
+                    required
+                    type="date"
+                    max={todayIso}
+                    value={addCreditForm.date}
+                    onChange={(e) => setAddCreditForm({ ...addCreditForm, date: e.target.value })}
+                    className="w-full px-3 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm font-bold text-black focus:outline-none focus:border-gold"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                    Phone
+                  </label>
+                  <input
+                    type="tel"
+                    value={addCreditForm.phone}
+                    onChange={(e) => setAddCreditForm({ ...addCreditForm, phone: e.target.value })}
+                    placeholder="+250..."
+                    className="w-full px-3 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm text-black focus:outline-none focus:border-gold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                    Room #
+                  </label>
+                  <input
+                    type="text"
+                    value={addCreditForm.roomNumber}
+                    onChange={(e) => setAddCreditForm({ ...addCreditForm, roomNumber: e.target.value })}
+                    placeholder="Optional"
+                    className="w-full px-3 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm text-black focus:outline-none focus:border-gold"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                  Description / Items Taken
+                </label>
+                <input
+                  type="text"
+                  value={addCreditForm.notes}
+                  onChange={(e) => setAddCreditForm({ ...addCreditForm, notes: e.target.value })}
+                  placeholder="e.g. Restaurant drinks & food on credit"
+                  className="w-full px-3 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm text-black focus:outline-none focus:border-gold"
+                />
+              </div>
+              <div className="flex gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowAddCreditModal(false)}
+                  className="flex-1 py-2.5 rounded-xl font-bold border-2 border-gray-200 text-gray-600 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creditBusy}
+                  className="flex-1 py-2.5 rounded-xl font-black bg-black hover:bg-gold hover:text-black text-white cursor-pointer disabled:opacity-50"
+                >
+                  {creditBusy ? "Saving..." : "Save Credit"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: POS Credit Collection Log */}
+      {creditHistoryTarget && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 print:hidden">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-7 w-full max-w-lg max-h-[90dvh] overflow-y-auto shadow-2xl relative">
+            <button
+              type="button"
+              onClick={() => setCreditHistoryTarget(null)}
+              className="absolute top-5 right-5 p-2 text-gray-400 hover:text-black rounded-full cursor-pointer"
+            >
+              <X size={20} />
+            </button>
+            <h3 className="text-xl font-black text-black mb-1">POS Credit Collection History</h3>
+            <p className="text-xs text-gray-500 mb-4">
+              {creditHistoryTarget.customerName} ({creditHistoryTarget.id}) · Total: RWF{" "}
+              {creditHistoryTarget.totalAmount.toLocaleString()} · Paid: RWF{" "}
+              {creditHistoryTarget.paidAmount.toLocaleString()} · Balance: RWF{" "}
+              {creditHistoryTarget.balanceDue.toLocaleString()}
+            </p>
+            <div className="divide-y divide-gray-100 border border-gray-200 rounded-2xl overflow-hidden">
+              {creditHistoryTarget.payments.length === 0 ? (
+                <p className="p-6 text-center text-xs text-gray-400">No collections recorded yet.</p>
+              ) : (
+                creditHistoryTarget.payments.map((p) => (
+                  <div key={p.id} className="p-3.5 flex items-center justify-between gap-2 text-xs">
+                    <div>
+                      <p className="font-bold text-black">
+                        {p.paidBy || creditHistoryTarget.customerName}
+                        <span className="ml-2 px-2 py-0.5 rounded bg-gray-100 text-gray-700 text-[10px] font-bold">
+                          {p.paymentMethod}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-gray-500">
+                        {p.date}
+                        {p.reference ? ` · Ref: ${p.reference}` : ""}
+                        {p.note ? ` · ${p.note}` : ""}
+                        {p.recordedBy ? ` · by ${p.recordedBy}` : ""}
+                      </p>
+                    </div>
+                    <span className="font-black text-emerald-700 tabular-nums shrink-0">
+                      +RWF {p.amount.toLocaleString()}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       )}

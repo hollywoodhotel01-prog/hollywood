@@ -101,7 +101,7 @@ export default async function Home({ params }: { params: Promise<{ lang: string 
     },
     {
       question: "What room categories and prices does Hollywood Hotel offer in Eastern Province?",
-      answer: "We offer four luxury room classes with transparent RWF rates set directly by our reception desk: Standard Rooms, Superior Sky-View Rooms, Deluxe Balcony & Office Rooms, and Executive VIP Suites — all including high-speed Wi-Fi and 24/7 concierge care. View live nightly rates on our Rooms or Booking page."
+      answer: "We offer five room classes with transparent RWF rates set directly by our reception desk: Standard Rooms, Superior Sky-View Rooms, Deluxe Balcony & Office Rooms, Executive VIP Suites, and Economy Rooms. View live nightly rates on our Rooms or Booking page."
     },
     {
       question: "Does Hollywood Hotel host conferences, government summits, and weddings in Eastern Province?",

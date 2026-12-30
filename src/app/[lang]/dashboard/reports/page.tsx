@@ -19,7 +19,7 @@ import PrintableReportShell, {
 } from "@/components/reports/PrintableReportShell";
 
 export default function ReportsDashboardPage() {
-  const { bookings, conferenceBookings, dailySalesHistory, expenses, otherRevenues, saunaBookings, customerAdvances, roomsData, dayClosures, currentUser } = useHotel();
+  const { bookings, conferenceBookings, dailySalesHistory, expenses, otherRevenues, saunaBookings, customerAdvances, posCredits, roomsData, dayClosures, currentUser } = useHotel();
   const { invoices, receipts } = useFinance();
   const { lang, dict } = useLanguage();
   
@@ -71,6 +71,7 @@ export default function ReportsDashboardPage() {
           receipts,
           roomsData,
           dayClosures,
+          posCredits,
         },
         period,
         selectedDate,
@@ -88,6 +89,7 @@ export default function ReportsDashboardPage() {
       receipts,
       roomsData,
       dayClosures,
+      posCredits,
       period,
       selectedDate,
       lang,

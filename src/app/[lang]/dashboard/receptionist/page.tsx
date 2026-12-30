@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { BedDouble, CheckCircle, Users, Calendar, CalendarDays, LogOut, ClipboardList, X, BarChart3, TrendingUp, DollarSign, Flame, Sparkles, Plus, Edit2, Check, Printer, ArrowRight, Wallet } from "lucide-react";
+import { BedDouble, CheckCircle, Users, Calendar, CalendarDays, LogOut, ClipboardList, X, BarChart3, TrendingUp, DollarSign, Flame, Sparkles, Plus, Edit2, Check, Printer, ArrowRight, Wallet, CreditCard } from "lucide-react";
 import EmailPaginationBar, { paginateSlice } from "@/components/EmailPaginationBar";
 import PendingBookingsHub from "@/components/PendingBookingsHub";
+import CashierTodayPanel from "@/components/CashierTodayPanel";
 import { useHotel, SaunaBooking, DEFAULT_SAUNA_PRICE, Booking, ConferenceBooking } from "@/context/HotelContext";
 import { useFinance } from "@/context/FinanceContext";
 import { useLanguage } from "@/context/LanguageContext";
@@ -72,7 +73,8 @@ export default function ReceptionistDashboardPage() {
   const { lang, dict } = useLanguage();
   const d = dict.dashboard as any;
 
-  const [activeTab, setActiveTab] = useState<"frontdesk" | "sauna" | "reports">("frontdesk");
+  const [activeTab, setActiveTab] = useState<"frontdesk" | "sauna" | "cashier" | "reports">("frontdesk");
+  const [cashierViewDate, setCashierViewDate] = useState<string>(() => getTodayIso());
   const [reportPeriod, setReportPeriod] = useState<ReportPeriod>("today");
   const [reportDate, setReportDate] = useState<string>(() => getTodayIso());
   const [selectedMonthReport, setSelectedMonthReport] = useState<MonthlyPerformanceReport | null>(null);
@@ -306,9 +308,19 @@ export default function ReceptionistDashboardPage() {
             : paidAmount > 0
             ? "Partially Paid"
             : "Not Yet Paid";
-        const todayStr = new Date().toISOString().split("T")[0];
+        const todayStr = getTodayIso();
 
         if (existingBooking) {
+          const existingPaid =
+            existingBooking.paymentStatus === "Not Yet Paid"
+              ? 0
+              : Math.max(0, Number(existingBooking.advancePaid) || 0);
+          const resolvedAdvanceDate =
+            paidAmount <= 0
+              ? ""
+              : existingPaid > 0 && paidAmount <= existingPaid && existingBooking.advanceDate
+              ? existingBooking.advanceDate
+              : todayStr;
           updateBooking(existingBooking.id, {
             status: "Confirmed",
             amount: totalStay,
@@ -318,7 +330,7 @@ export default function ReceptionistDashboardPage() {
             paymentMethod: form.paymentMethod,
             paymentStatus,
             advancePaid: paidAmount,
-            advanceDate: form.checkIn || todayStr,
+            advanceDate: resolvedAdvanceDate,
             phone: form.phone || existingBooking.phone,
             roomType: selectedRoom.type,
             checkIn: form.checkIn,
@@ -338,7 +350,7 @@ export default function ReceptionistDashboardPage() {
             paymentMethod: form.paymentMethod,
             paymentStatus,
             advancePaid: paidAmount,
-            advanceDate: form.checkIn || todayStr,
+            advanceDate: paidAmount > 0 ? todayStr : "",
             status: "Confirmed",
           });
           resolvedBookingId = created.id;
@@ -508,6 +520,9 @@ export default function ReceptionistDashboardPage() {
                 {pendingSaunaCount}
               </span>
             )}
+          </button>
+          <button onClick={() => setActiveTab("cashier")} className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm transition-all ${activeTab === "cashier" ? "bg-white text-black shadow-sm" : "text-gray-500 hover:text-black"}`}>
+            <CreditCard size={18} className="text-gold" /> {d.cashier || "Cashier"}
           </button>
           <button onClick={() => setActiveTab("reports")} className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm transition-all ${activeTab === "reports" ? "bg-white text-black shadow-sm" : "text-gray-500 hover:text-black"}`}>
             <BarChart3 size={18} /> {d.monthlyPerformance}
@@ -1073,6 +1088,46 @@ export default function ReceptionistDashboardPage() {
           </div>
             );
           })()}
+        </motion.div>
+      )}
+
+      {activeTab === "cashier" && (
+        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-6 print:hidden">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border-2 border-gray-100 rounded-2xl p-4 shadow-xs">
+            <div>
+              <h2 className="text-lg font-black text-black">
+                {lang === "rw" ? "Raporo y'Umubitsi (Cashier)" : "Cashier Daily Records"}
+              </h2>
+              <p className="text-xs text-gray-500 font-medium">
+                {lang === "rw"
+                  ? "Reba amafaranga yinjiye uyu munsi kuri POS (Cash & CODE/POS), ideni (IDENI), na Sauna."
+                  : "Live view of today's POS collections (Cash & CODE/POS), IDENI credit sent to Accountant, voids, and Sauna payments."}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 bg-gray-50 px-3 py-2 rounded-xl border border-gray-200">
+                <Calendar size={15} className="text-gold" />
+                <input
+                  type="date"
+                  max={todayIso}
+                  value={cashierViewDate}
+                  onChange={(e) => e.target.value && setCashierViewDate(e.target.value)}
+                  className="bg-transparent border-none outline-none text-xs font-black text-black cursor-pointer"
+                />
+              </div>
+              {cashierViewDate !== todayIso && (
+                <button
+                  type="button"
+                  onClick={() => setCashierViewDate(todayIso)}
+                  className="px-3 py-2 rounded-xl bg-black text-gold text-xs font-black cursor-pointer"
+                >
+                  {lang === "rw" ? "Uyu Munsi" : "Today"}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <CashierTodayPanel date={cashierViewDate} variant="full" />
         </motion.div>
       )}
 
@@ -1914,6 +1969,16 @@ export default function ReceptionistDashboardPage() {
                       : amount > 0 && adv >= amount
                       ? "Full Paid"
                       : roomFixForm.paymentStatus;
+                  const existingPaid =
+                    fixingRoomBooking.paymentStatus === "Not Yet Paid"
+                      ? 0
+                      : Math.max(0, Number(fixingRoomBooking.advancePaid) || 0);
+                  const resolvedFixAdvDate =
+                    adv <= 0
+                      ? ""
+                      : existingPaid > 0 && adv <= existingPaid && fixingRoomBooking.advanceDate
+                      ? fixingRoomBooking.advanceDate
+                      : getTodayIso();
                   updateBooking(fixingRoomBooking.id, {
                     price,
                     amount,
@@ -1921,7 +1986,7 @@ export default function ReceptionistDashboardPage() {
                     paymentStatus: finalPayStatus,
                     advancePaid: adv,
                     paymentMethod: roomFixForm.paymentMethod,
-                    advanceDate: fixingRoomBooking.advanceDate || getTodayIso(),
+                    advanceDate: resolvedFixAdvDate,
                   });
                   if (roomFixForm.roomAssigned) {
                     updateRoomStatus(roomFixForm.roomAssigned, "Booked");

@@ -47,9 +47,22 @@ export async function POST(req: Request) {
       await withSheetRetry(() => sheet.setHeaderRow([...sheet.headerValues, 'Price']));
       invalidateSheetCache('Rooms');
     }
+    const cleanId = String(id).trim();
+    const existingRows = await getSheetRows(sheet);
+    const duplicate = existingRows.find(
+      (r: { get: (key: string) => unknown }) =>
+        String(r.get('RoomID') || '').trim().toLowerCase() === cleanId.toLowerCase()
+    );
+    if (duplicate) {
+      return NextResponse.json(
+        { success: false, error: `Room ${cleanId} already exists` },
+        { status: 409 }
+      );
+    }
+
     await withSheetRetry(() =>
       sheet.addRow({
-        RoomID: id,
+        RoomID: cleanId,
         Type: type,
         Status: status,
         Housekeeper: housekeeper,

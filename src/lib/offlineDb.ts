@@ -16,7 +16,7 @@ export interface SyncQueueItem {
 }
 
 const DB_NAME = "hollywood_hotel_offline_db";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export const STORES = {
   ROOMS: "rooms",
@@ -27,6 +27,7 @@ export const STORES = {
   OTHER_REVENUES: "otherRevenues",
   SAUNA: "saunaBookings",
   ADVANCES: "customerAdvances",
+  POS_CREDITS: "posCredits",
   DAY_CLOSURES: "dayClosures",
   INVOICES: "invoices",
   RECEIPTS: "receipts",
@@ -70,6 +71,7 @@ export function getDb(): Promise<IDBDatabase> {
         STORES.OTHER_REVENUES,
         STORES.SAUNA,
         STORES.ADVANCES,
+        STORES.POS_CREDITS,
         STORES.DAY_CLOSURES,
         STORES.INVOICES,
         STORES.RECEIPTS,

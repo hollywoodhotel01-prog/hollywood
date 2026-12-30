@@ -79,7 +79,7 @@ export default function manifest(): MetadataRoute.Manifest {
       {
         name: "Rooms & Suites",
         short_name: "Rooms",
-        description: "Explore Standard, Superior, Deluxe, and Executive suites",
+        description: "Explore Standard, Superior, Deluxe, Executive Suite, and Economy rooms",
         url: "/en/rooms",
         icons: [
           {

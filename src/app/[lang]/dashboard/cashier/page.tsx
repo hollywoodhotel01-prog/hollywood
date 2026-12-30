@@ -2,18 +2,20 @@
 
 import { useEffect, useRef, useState, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import Link from "next/link";
 import {
   Upload, Printer, DollarSign, AlertCircle,
   Calendar, BarChart2,
   CheckCircle2, XCircle, Search, ChevronDown, ChevronUp,
   Eye, RefreshCw, X,
-  Flame
+  Flame, Banknote, Smartphone, AlertTriangle, Receipt, UserPlus, Wallet, ArrowRight
 } from "lucide-react";
 import { useHotel } from "@/context/HotelContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { authFetch } from "@/lib/authFetch";
 import { getSaunaCollectedAmount, isActiveSaunaSession } from "@/lib/financeCalculations";
 import { extractIsoDate, formatReadableDate, getTodayIso } from "@/lib/dateFilters";
+import type { PosCredit, PosPaymentBreakdownItem } from "@/types/finance";
 import CashierDateCalendar from "@/components/CashierDateCalendar";
 import PrintableReportShell, {
   PrintableSection,
@@ -126,6 +128,19 @@ interface DailyEntry {
   totalSales: number;
   totalItemsSold: number;
   uploadedAt: string;
+  hasWorkPeriod?: boolean;
+  hasItemSales?: boolean;
+  cashAmount?: number;
+  codePosAmount?: number;
+  cardAmount?: number;
+  bankTransferAmount?: number;
+  creditAmount?: number;
+  collectedAmount?: number;
+  ticketCount?: number;
+  orderCount?: number;
+  voidCount?: number;
+  voidAmount?: number;
+  payments?: PosPaymentBreakdownItem[];
   groupSalesByAmount?: any[];
   salesDetail?: any[];
 }
@@ -159,7 +174,7 @@ const CATEGORY_KEYWORDS: { categoryTokens: string[]; itemKeywords: string[] }[] 
   },
   {
     categoryTokens: ["room", "accommodation", "lodging", "stay", "suite"],
-    itemKeywords: ["room", "suite", "night", "stay", "bed", "accommodation", "deluxe", "standard", "superior", "executive"],
+    itemKeywords: ["room", "suite", "night", "stay", "bed", "accommodation", "deluxe", "standard", "superior", "executive", "economy"],
   },
   {
     categoryTokens: ["sauna", "spa", "wellness", "massage", "steam"],
@@ -220,6 +235,7 @@ export default function CashierDashboardPage() {
   const [uploadedOverride, setUploadedOverride] = useState<any>(null);
   const [isGeneratingReport, setIsGeneratingReport] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [sheetsSaved, setSheetsSaved] = useState<boolean | null>(null);
   const [sheetsError, setSheetsError] = useState<string | null>(null);
   const [showUploadBox, setShowUploadBox] = useState(false);
@@ -236,12 +252,37 @@ export default function CashierDashboardPage() {
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [expandedPastEntry, setExpandedPastEntry] = useState<string | null>(null);
   const [saunaViewMode, setSaunaViewMode] = useState<"day" | "unpaid">("day");
+  const [creditViewMode, setCreditViewMode] = useState<"day" | "open">("day");
 
-  // hotel context for service payments (e.g. sauna) & offline history
+  // POS Credit (IDENI) modals on Cashier desk
+  const [collectingCredit, setCollectingCredit] = useState<PosCredit | null>(null);
+  const [collectForm, setCollectForm] = useState({
+    amount: "",
+    paymentMethod: "Cash",
+    date: todayIso,
+    paidBy: "",
+    reference: "",
+    note: "",
+  });
+  const [splittingCredit, setSplittingCredit] = useState<PosCredit | null>(null);
+  const [splitForm, setSplitForm] = useState({
+    customerName: "",
+    phone: "",
+    roomNumber: "",
+    amount: "",
+    notes: "",
+  });
+  const [creditBusy, setCreditBusy] = useState(false);
+  const [creditModalErr, setCreditModalErr] = useState<string | null>(null);
+
+  // hotel context for service payments (e.g. sauna), POS credits & offline history
   const {
     saunaBookings,
     updateSaunaBooking,
     dailySalesHistory,
+    posCredits,
+    collectPosCreditPayment,
+    splitPosCredit,
     dayClosures,
     refreshData,
     firebaseUser,
@@ -320,6 +361,83 @@ export default function CashierDashboardPage() {
     [daySaunaBookings]
   );
 
+  // POS Credits (IDENI) for selectedDate & all open credits
+  const dayPosCredits = useMemo(
+    () => posCredits.filter((c) => extractIsoDate(c.date) === selectedDate && c.totalAmount > 0),
+    [posCredits, selectedDate]
+  );
+
+  const openPosCredits = useMemo(
+    () => posCredits.filter((c) => c.balanceDue > 0),
+    [posCredits]
+  );
+
+  const visiblePosCredits = useMemo(
+    () => (creditViewMode === "day" ? dayPosCredits : openPosCredits),
+    [creditViewMode, dayPosCredits, openPosCredits]
+  );
+
+  const posCreditCollectedForDay = useMemo(() => {
+    let total = 0;
+    for (const c of posCredits) {
+      for (const p of c.payments || []) {
+        if (extractIsoDate(p.date) === selectedDate && p.paymentMethod !== "ADVANCE_CREDIT") {
+          total += Number(p.amount) || 0;
+        }
+      }
+    }
+    return total;
+  }, [posCredits, selectedDate]);
+
+  const handleCollectCreditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!collectingCredit) return;
+    const amt = parseFloat(collectForm.amount) || 0;
+    if (amt <= 0) return;
+    setCreditBusy(true);
+    setCreditModalErr(null);
+    try {
+      await collectPosCreditPayment({
+        id: collectingCredit.id,
+        amount: amt,
+        paymentMethod: collectForm.paymentMethod,
+        date: collectForm.date || todayIso,
+        paidBy: collectForm.paidBy.trim() || undefined,
+        reference: collectForm.reference.trim() || undefined,
+        note: collectForm.note.trim() || undefined,
+      });
+      setCollectingCredit(null);
+    } catch (err: unknown) {
+      setCreditModalErr(err instanceof Error ? err.message : "Could not record collection.");
+    } finally {
+      setCreditBusy(false);
+    }
+  };
+
+  const handleSplitCreditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!splittingCredit) return;
+    const amt = parseFloat(splitForm.amount) || 0;
+    if (!splitForm.customerName.trim() || amt <= 0) return;
+    setCreditBusy(true);
+    setCreditModalErr(null);
+    try {
+      await splitPosCredit({
+        parentId: splittingCredit.id,
+        customerName: splitForm.customerName.trim(),
+        phone: splitForm.phone.trim() || undefined,
+        roomNumber: splitForm.roomNumber.trim() || undefined,
+        amount: amt,
+        notes: splitForm.notes.trim() || undefined,
+      });
+      setSplittingCredit(null);
+    } catch (err: unknown) {
+      setCreditModalErr(err instanceof Error ? err.message : "Could not assign guest name.");
+    } finally {
+      setCreditBusy(false);
+    }
+  };
+
   const safeJson = async (res: Response) => {
     try {
       return await res.json();
@@ -390,24 +508,47 @@ export default function CashierDashboardPage() {
     return null;
   }, [history]);
 
-  // Active report strictly matching selectedDate!
+  // Active report strictly matching selectedDate (merges Work Period + Item Sales seamlessly)
   const report = useMemo(() => {
+    const found = history.find((e) => extractIsoDate(e.date) === selectedDate);
+    if (found) {
+      const hasWp = Boolean(found.hasWorkPeriod);
+      const hasItems = Boolean(found.hasItemSales || (found.salesDetail && found.salesDetail.length > 0));
+      return {
+        hotelName: "Hollywood Hotel",
+        reportTitle: hasWp
+          ? hasItems
+            ? "Work Period & Item Sales Report"
+            : "Work Period Report"
+          : "Item Sales Report",
+        periodFrom: found.periodFrom,
+        periodTo: found.periodTo,
+        date: found.date,
+        grandTotalAmount: found.totalSales,
+        grandTotalQuantity: found.totalItemsSold,
+        hasWorkPeriod: hasWp,
+        hasItemSales: hasItems,
+        cashAmount: found.cashAmount || 0,
+        codePosAmount: found.codePosAmount || 0,
+        cardAmount: found.cardAmount || 0,
+        bankTransferAmount: found.bankTransferAmount || 0,
+        creditAmount: found.creditAmount || 0,
+        collectedAmount: hasWp
+          ? found.collectedAmount ?? Math.max(0, (found.totalSales || 0) - (found.creditAmount || 0))
+          : found.totalSales,
+        ticketCount: found.ticketCount || 0,
+        orderCount: found.orderCount || 0,
+        voidCount: found.voidCount || 0,
+        voidAmount: found.voidAmount || 0,
+        payments: found.payments || [],
+        groupSalesByAmount: found.groupSalesByAmount || [],
+        salesDetail: found.salesDetail || [],
+      };
+    }
     if (uploadedOverride && extractIsoDate(uploadedOverride.date) === selectedDate) {
       return uploadedOverride;
     }
-    const found = history.find((e) => extractIsoDate(e.date) === selectedDate);
-    if (!found) return null;
-    return {
-      hotelName: "Hollywood Hotel",
-      reportTitle: "Item Sales Report",
-      periodFrom: found.periodFrom,
-      periodTo: found.periodTo,
-      date: found.date,
-      grandTotalAmount: found.totalSales,
-      grandTotalQuantity: found.totalItemsSold,
-      groupSalesByAmount: found.groupSalesByAmount || [],
-      salesDetail: found.salesDetail || [],
-    };
+    return null;
   }, [history, selectedDate, uploadedOverride]);
 
   const handleSelectDate = (isoDate: string) => {
@@ -417,44 +558,71 @@ export default function CashierDashboardPage() {
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
 
     setIsGeneratingReport(true);
     setErrorMsg(null);
+    setUploadNotice(null);
     setSheetsSaved(null);
     setSheetsError(null);
 
-    const formData = new FormData();
-    formData.append("file", file);
-
     try {
-      const res = await authFetch("/api/reports/upload", { method: "POST", body: formData });
-      const data = await safeJson(res);
+      const notices: string[] = [];
+      let lastDate = selectedDate;
+      let anySheetsSaved = false;
+      let lastSheetsError: string | null = null;
+      let lastReport: any = null;
 
-      if (data.success && data.report) {
-        const uploadedDate = extractIsoDate(data.report.date) || todayIso;
-        const normalizedReport = { ...data.report, date: uploadedDate };
-        setUploadedOverride(normalizedReport);
-        setSelectedDate(uploadedDate);
+      for (const file of files) {
+        const formData = new FormData();
+        formData.append("file", file);
+        const res = await authFetch("/api/reports/upload", { method: "POST", body: formData });
+        const data = await safeJson(res);
+
+        if (data.success && data.report) {
+          const uploadedDate = extractIsoDate(data.report.date) || todayIso;
+          lastDate = uploadedDate;
+          lastReport = { ...data.report, date: uploadedDate };
+          if (data.sheetsSaved) anySheetsSaved = true;
+          if (data.sheetsError) lastSheetsError = data.sheetsError;
+
+          if (data.reportType === "work_period") {
+            const cAmt = data.report.creditAmount || 0;
+            const colAmt = data.report.collectedAmount || 0;
+            notices.push(
+              `Work Period Report (${uploadedDate}) merged — Collected: RWF ${fmt(colAmt)}${
+                cAmt > 0 ? ` · IDENI Credit: RWF ${fmt(cAmt)} (auto-sent to Accountant Receivables)` : ""
+              }.`
+            );
+          } else {
+            notices.push(
+              `Item Sales / Commodities (${uploadedDate}) merged — ${data.report.grandTotalQuantity || 0} units across ${data.report.salesDetail?.length || 0} items.`
+            );
+          }
+        } else {
+          setErrorMsg(data.error || `Couldn't read ${file.name} — make sure it's a SimbaPOS .xps export.`);
+        }
+      }
+
+      if (lastReport) {
+        setUploadedOverride(lastReport);
+        setSelectedDate(lastDate);
         setSelectedCategory("all");
         setSearchQuery("");
-        setSheetsSaved(data.sheetsSaved ?? false);
-        setSheetsError(data.sheetsError ?? null);
+        setSheetsSaved(anySheetsSaved);
+        setSheetsError(lastSheetsError);
         setShowUploadBox(false);
+        if (notices.length > 0) setUploadNotice(notices.join(" "));
 
-        // refresh history after successful upload
+        // Refresh merged history & global HotelContext (including auto-synced PosCredits!)
         const hRes = await authFetch("/api/reports/history");
         const hData = await safeJson(hRes);
-
         if (hData.success) {
           setHistory([...hData.entries].reverse());
           setMonthlySummary(hData.monthlySummary);
         }
-        // Sync global HotelContext so Finance Hub, Reports & Admin reflect the upload immediately
         refreshData().catch(() => {});
-      } else {
-        setErrorMsg(data.error || "Couldn't read that file — make sure it's a SimbaPOS .xps export");
       }
     } catch {
       setErrorMsg("Couldn't read that file — make sure it's a SimbaPOS .xps export");
@@ -588,45 +756,99 @@ export default function CashierDashboardPage() {
         lang={lang}
       />
 
-      {/* ── Combined Cashier Day Summary Strip ──────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 print:hidden">
-        <div className="bg-black text-white rounded-2xl p-4 sm:p-5 border-2 border-gold/60">
-          <p className="text-[11px] font-bold uppercase tracking-widest text-gold">
-            {isRw ? "Amafaranga Yose y'Umunsi" : "Total Cashier Day Collections"}
-          </p>
-          <p className="text-2xl sm:text-3xl font-black text-white mt-1 tabular-nums">
-            RWF {fmt((r?.grandTotalAmount || 0) + saunaTotalCollectedForDay)}
-          </p>
-          <p className="text-[11px] text-gray-400 mt-1">
-            {formatReadableDate(selectedDate, lang)}
-          </p>
-        </div>
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border-2 border-gray-100">
-          <p className="text-[11px] font-bold uppercase tracking-widest text-orange-600">
-            {isRw ? "Amafunguro & Bar (POS)" : "SimbaPOS Dining & Bar"}
-          </p>
-          <p className="text-2xl sm:text-3xl font-black text-black mt-1 tabular-nums">
-            RWF {fmt(r?.grandTotalAmount || 0)}
-          </p>
-          <p className="text-[11px] text-gray-500 mt-1">
-            {r ? `${r.grandTotalQuantity || 0} units sold` : (isRw ? "Nta raporo ya POS yinjijwe" : "No POS report uploaded for this day")}
-          </p>
-        </div>
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border-2 border-gray-100">
-          <p className="text-[11px] font-bold uppercase tracking-widest text-amber-600">
-            {isRw ? "Sauna & Spa Yishyuwe" : "Sauna & Spa Collected"}
-          </p>
-          <p className="text-2xl sm:text-3xl font-black text-black mt-1 tabular-nums">
-            RWF {fmt(saunaTotalCollectedForDay)}
-          </p>
-          <p className="text-[11px] text-gray-500 mt-1">
-            {daySaunaBookings.length} session(s) on {selectedDate}
-            {saunaPendingCountForDay > 0 ? ` · ${saunaPendingCountForDay} unpaid` : ""}
-          </p>
-        </div>
-      </div>
+      {/* ── Combined Cashier Day Summary Strip (Collected vs IDENI Credit vs Sauna) ── */}
+      {(() => {
+        const posCollectedToday = r
+          ? r.hasWorkPeriod
+            ? r.collectedAmount ?? Math.max(0, (r.grandTotalAmount || 0) - (r.creditAmount || 0))
+            : r.grandTotalAmount || 0
+          : 0;
+        const posCreditToday = r?.hasWorkPeriod
+          ? r.creditAmount || 0
+          : dayPosCredits.reduce((s, c) => s + (c.totalAmount || 0), 0);
+        const totalDayCollected = posCollectedToday + posCreditCollectedForDay + saunaTotalCollectedForDay;
 
-      {/* ── Upload Box (Collapsible / Dynamic) ────────────────────────── */}
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 print:hidden">
+            <div className="bg-black text-white rounded-2xl p-4 sm:p-5 border-2 border-gold/60">
+              <p className="text-[11px] font-bold uppercase tracking-widest text-gold">
+                {isRw ? "Yishyuwe Yose y'Umunsi" : "Total Collected Today"}
+              </p>
+              <p className="text-2xl sm:text-3xl font-black text-white mt-1 tabular-nums">
+                RWF {fmt(totalDayCollected)}
+              </p>
+              <p className="text-[11px] text-gray-400 mt-1">
+                {formatReadableDate(selectedDate, lang)}
+                {posCreditCollectedForDay > 0 ? ` · +${fmt(posCreditCollectedForDay)} IDENI paid` : ""}
+              </p>
+            </div>
+
+            <div className="bg-white rounded-2xl p-4 sm:p-5 border-2 border-gray-100">
+              <p className="text-[11px] font-bold uppercase tracking-widest text-orange-600">
+                {isRw ? "POS Yishyuwe (Cash & CODE)" : "POS Collected (Cash & CODE)"}
+              </p>
+              <p className="text-2xl sm:text-3xl font-black text-black mt-1 tabular-nums">
+                RWF {fmt(posCollectedToday)}
+              </p>
+              {r?.hasWorkPeriod ? (
+                <div className="flex flex-wrap gap-1.5 mt-1.5 text-[10px] font-bold">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                    <Banknote size={10} /> Cash {fmt(r.cashAmount || 0)}
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                    <Smartphone size={10} /> CODE/POS {fmt((r.codePosAmount || 0) + (r.cardAmount || 0))}
+                  </span>
+                </div>
+              ) : (
+                <p className="text-[11px] text-gray-500 mt-1">
+                  {r
+                    ? `${r.grandTotalQuantity || 0} units (upload Work Period for Cash/IDENI split)`
+                    : isRw
+                    ? "Nta raporo ya POS yinjijwe"
+                    : "No POS report uploaded for this day"}
+                </p>
+              )}
+            </div>
+
+            <div
+              className={`rounded-2xl p-4 sm:p-5 border-2 ${
+                posCreditToday > 0 ? "bg-amber-50/70 border-amber-300" : "bg-white border-gray-100"
+              }`}
+            >
+              <p className="text-[11px] font-bold uppercase tracking-widest text-amber-700">
+                {isRw ? "Ideni rya POS (IDENI)" : "POS Credit (IDENI)"}
+              </p>
+              <p className="text-2xl sm:text-3xl font-black text-black mt-1 tabular-nums">
+                RWF {fmt(posCreditToday)}
+              </p>
+              <p className="text-[11px] text-amber-900/80 font-semibold mt-1">
+                {posCreditToday > 0
+                  ? isRw
+                    ? "Ryoherejwe mu Myenda y'Umubaruramari"
+                    : "Auto-synced to Accountant Receivables"
+                  : isRw
+                  ? "Nta deni ryanditswe kuri iyi tariki"
+                  : "No unpaid POS credit on this date"}
+              </p>
+            </div>
+
+            <div className="bg-white rounded-2xl p-4 sm:p-5 border-2 border-gray-100">
+              <p className="text-[11px] font-bold uppercase tracking-widest text-amber-600">
+                {isRw ? "Sauna & Spa Yishyuwe" : "Sauna & Spa Collected"}
+              </p>
+              <p className="text-2xl sm:text-3xl font-black text-black mt-1 tabular-nums">
+                RWF {fmt(saunaTotalCollectedForDay)}
+              </p>
+              <p className="text-[11px] text-gray-500 mt-1">
+                {daySaunaBookings.length} session(s) on {selectedDate}
+                {saunaPendingCountForDay > 0 ? ` · ${saunaPendingCountForDay} unpaid` : ""}
+              </p>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ── Upload Box (Auto-Detects & Merges Work Period + Item Sales XPS) ── */}
       <AnimatePresence>
         {showUploadBox && (
           <motion.div
@@ -643,14 +865,23 @@ export default function CashierDashboardPage() {
                 <Upload size={26} className="text-yellow-600 transition-colors" />
               </div>
               <p className="text-lg sm:text-xl font-black text-black mb-1">
-                {isRw ? "Injizamo raporo nshya ya SimbaPOS (.xps)" : "Upload a New SimbaPOS Report (.xps)"}
-              </p>
-              <p className="text-gray-500 font-medium text-xs sm:text-sm">
                 {isRw
-                  ? "Kanda hano cyangwa ukurure dosiye ya .xps. Iyo ushyizemo indi ya none, ihita isimbura iyari isanzwemo (Auto-overwrite)."
-                  : "Click to browse or drop a SimbaPOS .xps export here. Uploading again for the same date automatically overwrites the previous entry."}
+                  ? "Injizamo SimbaPOS Work Period cyangwa Item Sales (.xps)"
+                  : "Upload SimbaPOS Work Period &/or Item Sales Report (.xps)"}
               </p>
-              <input ref={fileRef} type="file" className="hidden" accept=".xps" onChange={handleFileChange} />
+              <p className="text-gray-600 font-medium text-xs sm:text-sm max-w-2xl mx-auto">
+                {isRw
+                  ? "Sisitemu ihita imenya ubwoko bwa dosiye (Work Period: Cash, CODE/POS, IDENI, Voids; Item Sales: ibicuruzwa byose) kandi igahuza izo mpapuro zombi ku munsi umwe nta kubara kabiri. Ushobora guhitamo dosiye 1 cyangwa 2 icyarimwe!"
+                  : "Auto-detects both formats and merges them cleanly onto the same business day with zero double-counting. You can select 1 or BOTH .xps files at once! Any IDENI (credit) automatically goes to the Accountant's Receivables."}
+              </p>
+              <input
+                ref={fileRef}
+                type="file"
+                className="hidden"
+                accept=".xps"
+                multiple
+                onChange={handleFileChange}
+              />
             </div>
 
             {errorMsg && (
@@ -664,7 +895,26 @@ export default function CashierDashboardPage() {
       </AnimatePresence>
 
       {/* Upload Feedback Badges */}
-      {sheetsSaved === true && (
+      {uploadNotice && (
+        <div className="p-4 bg-emerald-50 border-l-4 border-emerald-500 text-emerald-900 rounded-xl flex items-start justify-between gap-3 shadow-sm print:hidden">
+          <div className="flex items-start gap-3">
+            <CheckCircle2 size={20} className="shrink-0 text-emerald-600 mt-0.5" />
+            <div>
+              <p className="font-black text-sm">{uploadNotice}</p>
+              {sheetsSaved && (
+                <p className="text-xs text-emerald-700 font-medium mt-0.5">
+                  {isRw ? "Byabitswe muri Google Sheets kandi byahujwe n'ibindi byiciro byose." : "Saved to Google Sheets & synced live across Finance Hub, Reception, Manager & Admin."}
+                </p>
+              )}
+            </div>
+          </div>
+          <button onClick={() => { setUploadNotice(null); setSheetsSaved(null); }} className="text-emerald-700 hover:text-emerald-900 cursor-pointer">
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      {!uploadNotice && sheetsSaved === true && (
         <div className="p-4 bg-green-50 border-l-4 border-green-500 text-green-700 rounded-xl flex items-center justify-between gap-3 shadow-sm print:hidden">
           <div className="flex items-center gap-3">
             <CheckCircle2 size={20} className="shrink-0" />
@@ -736,6 +986,28 @@ export default function CashierDashboardPage() {
                   <h2 className="text-xl sm:text-2xl font-black text-white mt-1">
                     {r.date ? formatDate(r.date) : (isRw ? "Umunsi wa none" : "Today")}
                   </h2>
+                  <div className="flex flex-wrap items-center gap-2 mt-2">
+                    <span
+                      className={`text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full ${
+                        r.hasWorkPeriod
+                          ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
+                          : "bg-amber-500/20 text-amber-300 border border-amber-400/30"
+                      }`}
+                    >
+                      {r.hasWorkPeriod ? "✓ Work Period (Cash/CODE/IDENI)" : "Missing Work Period XPS"}
+                    </span>
+                    <span
+                      className={`text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full ${
+                        r.hasItemSales
+                          ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
+                          : "bg-white/10 text-gray-300 border border-white/15"
+                      }`}
+                    >
+                      {r.hasItemSales
+                        ? `✓ Commodities (${r.grandTotalQuantity || 0} units)`
+                        : "Optional: Upload Item Sales XPS"}
+                    </span>
+                  </div>
                 </div>
                 <div className="text-left sm:text-right">
                   <p className="text-gray-400 text-xs font-bold uppercase tracking-wider">
@@ -748,39 +1020,142 @@ export default function CashierDashboardPage() {
               </div>
 
               {/* KPI Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                 <div className="bg-white/5 border border-white/10 rounded-2xl p-4 sm:p-5">
                   <p className="text-gray-400 text-xs font-bold uppercase tracking-widest mb-1">
-                    {isRw ? "Amafaranga Yose (Total)" : "Total Revenue"}
+                    {isRw ? "Byagurishijwe Byose (Gross)" : "Gross POS Sales"}
                   </p>
-                  <p className="text-2xl sm:text-4xl font-black text-yellow-400 truncate">
+                  <p className="text-2xl sm:text-3xl font-black text-yellow-400 truncate tabular-nums">
                     RWF {fmt(r.grandTotalAmount)}
                   </p>
-                  <p className="text-[11px] text-gray-400 mt-1">Total revenue recorded</p>
+                  <p className="text-[11px] text-gray-400 mt-1">
+                    {r.ticketCount ? `${r.ticketCount} tickets · ${r.orderCount || 0} orders` : "Total sales recorded"}
+                  </p>
                 </div>
 
                 <div className="bg-white/5 border border-white/10 rounded-2xl p-4 sm:p-5">
                   <p className="text-gray-400 text-xs font-bold uppercase tracking-widest mb-1">
-                    {isRw ? "Ibicuruzwa Byaguzwe (Items)" : "Items Sold"}
+                    {isRw ? "Yishyuwe (Cash + CODE)" : "Collected (Cash + CODE)"}
                   </p>
-                  <p className="text-2xl sm:text-4xl font-black text-white truncate">
-                    {r.grandTotalQuantity} <span className="text-sm font-medium text-gray-400">units</span>
+                  <p className="text-2xl sm:text-3xl font-black text-emerald-400 truncate tabular-nums">
+                    RWF {fmt(r.hasWorkPeriod ? (r.collectedAmount ?? r.grandTotalAmount) : r.grandTotalAmount)}
                   </p>
-                  <p className="text-[11px] text-gray-400 mt-1">Total quantities sold</p>
+                  <p className="text-[11px] text-gray-400 mt-1">
+                    {r.hasWorkPeriod ? "Cash + CODE/POS received" : "Upload Work Period for split"}
+                  </p>
                 </div>
 
                 <div className="bg-white/5 border border-white/10 rounded-2xl p-4 sm:p-5">
                   <p className="text-gray-400 text-xs font-bold uppercase tracking-widest mb-1">
-                    {isRw ? "Ikigereranyo / Igicuruzwa" : "Average / Item"}
+                    {isRw ? "Ideni (IDENI Credit)" : "Credit (IDENI)"}
                   </p>
-                  <p className="text-2xl sm:text-4xl font-black text-white truncate">
-                    RWF {r.grandTotalQuantity > 0 ? fmt(r.grandTotalAmount / r.grandTotalQuantity) : "0"}
+                  <p className="text-2xl sm:text-3xl font-black text-amber-400 truncate tabular-nums">
+                    RWF {fmt(r.creditAmount || 0)}
                   </p>
-                  <p className="text-[11px] text-gray-400 mt-1">Average sale per item</p>
+                  <p className="text-[11px] text-gray-400 mt-1">
+                    {(r.creditAmount || 0) > 0 ? "Tracked in Accountant Receivables" : "No unpaid POS credit"}
+                  </p>
+                </div>
+
+                <div className="bg-white/5 border border-white/10 rounded-2xl p-4 sm:p-5">
+                  <p className="text-gray-400 text-xs font-bold uppercase tracking-widest mb-1">
+                    {r.voidCount ? "Voided Orders (Audit)" : isRw ? "Ibicuruzwa (Items)" : "Items Sold"}
+                  </p>
+                  {r.voidCount ? (
+                    <>
+                      <p className="text-2xl sm:text-3xl font-black text-rose-400 truncate tabular-nums">
+                        RWF {fmt(r.voidAmount || 0)}
+                      </p>
+                      <p className="text-[11px] text-rose-300/80 mt-1">
+                        {r.voidCount} voided order(s)
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-2xl sm:text-3xl font-black text-white truncate tabular-nums">
+                        {r.grandTotalQuantity || 0} <span className="text-sm font-medium text-gray-400">units</span>
+                      </p>
+                      <p className="text-[11px] text-gray-400 mt-1">Total quantities sold</p>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
           </div>
+
+          {/* 1b. Work Period Payments & Audit Breakdown (CASH / CODE-POS / IDENI / Voids) */}
+          {r.hasWorkPeriod && (
+            <div className="bg-white rounded-3xl border-2 border-gray-100 p-5 sm:p-8 shadow-sm space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-100 flex items-center justify-center text-emerald-700">
+                    <Receipt size={18} />
+                  </div>
+                  <div>
+                    <h3 className="text-lg sm:text-xl font-black text-black">
+                      Payment Channels &amp; Night Audit Split
+                    </h3>
+                    <p className="text-xs text-gray-500 font-medium">
+                      Cash &amp; CODE/POS go to daily cash flow; IDENI automatically posts to Accountant Receivables.
+                    </p>
+                  </div>
+                </div>
+                {(r.voidCount || 0) > 0 && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-black self-start sm:self-auto">
+                    <AlertTriangle size={14} />
+                    {r.voidCount} Voids · RWF {fmt(r.voidAmount || 0)}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {(r.payments && r.payments.length > 0
+                  ? r.payments
+                  : [
+                      { name: "CASH", percent: "", amount: r.cashAmount || 0, kind: "cash" },
+                      { name: "CODE/POS", percent: "", amount: r.codePosAmount || 0, kind: "mobile_money" },
+                      { name: "IDENI", percent: "", amount: r.creditAmount || 0, kind: "credit" },
+                    ].filter((p) => p.amount > 0)
+                ).map((pay: PosPaymentBreakdownItem, idx: number) => {
+                  const isCredit = pay.kind === "credit";
+                  const isCash = pay.kind === "cash";
+                  return (
+                    <div
+                      key={`${pay.name}-${idx}`}
+                      className={`rounded-2xl p-4 border-2 ${
+                        isCredit
+                          ? "bg-amber-50/70 border-amber-300"
+                          : isCash
+                          ? "bg-emerald-50/50 border-emerald-200"
+                          : "bg-blue-50/50 border-blue-200"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-black uppercase tracking-wider text-gray-700">
+                          {pay.name}
+                        </span>
+                        {pay.percent && (
+                          <span className="text-xs font-black px-2 py-0.5 rounded-full bg-white border border-gray-200 text-gray-700">
+                            {pay.percent}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-2xl font-black text-black mt-1.5 tabular-nums">
+                        RWF {fmt(pay.amount)}
+                      </p>
+                      <p className="text-[11px] font-bold mt-1 text-gray-600">
+                        {isCredit
+                          ? "Unpaid Credit → Accountant Receivables"
+                          : isCash
+                          ? "Physical Cash Drawer"
+                          : "MoMo / CODE / POS Settlement"}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* 2. Category breakdown */}
           <div className="bg-white rounded-3xl border-2 border-gray-100 p-5 sm:p-8 shadow-sm">
@@ -899,10 +1274,25 @@ export default function CashierDashboardPage() {
               ))}
 
               {filteredSales.length === 0 && (
-                <div className="p-8 text-center text-gray-400">
-                  <p className="text-sm font-bold">
-                    {isRw ? "Nta gicuruzwa gihuye n'ibyo mushakishije." : "No items match your current filter."}
+                <div className="p-8 text-center text-gray-400 space-y-2">
+                  <p className="text-sm font-bold text-gray-600">
+                    {allSales.length === 0
+                      ? isRw
+                        ? "Nta rutonde rw'ibicuruzwa byaguzwe kuri iyi tariki (injiza Item Sales .xps niba ubikeneye)."
+                        : "No item-level commodities uploaded for this date yet."
+                      : isRw
+                      ? "Nta gicuruzwa gihuye n'ibyo mushakishije."
+                      : "No items match your current filter."}
                   </p>
+                  {allSales.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowUploadBox(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-500 text-black font-black text-xs cursor-pointer"
+                    >
+                      <Upload size={13} /> Upload Item Sales (.xps) to Merge Commodities
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -953,7 +1343,24 @@ export default function CashierDashboardPage() {
                   {filteredSales.length === 0 && (
                     <tr>
                       <td colSpan={5} className="px-6 py-10 text-center text-gray-400 font-medium">
-                        {isRw ? "Nta gicuruzwa gihuye n'ibyo mushakishije." : "No items match your current filter."}
+                        {allSales.length === 0 ? (
+                          <div className="space-y-2">
+                            <p className="text-gray-600 font-bold">
+                              Work Period Report loaded — upload the companion Item Sales (.xps) file anytime to merge individual commodities &amp; unit counts.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => setShowUploadBox(true)}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-500 text-black font-black text-xs cursor-pointer"
+                            >
+                              <Upload size={13} /> Upload Item Sales (.xps)
+                            </button>
+                          </div>
+                        ) : isRw ? (
+                          "Nta gicuruzwa gihuye n'ibyo mushakishije."
+                        ) : (
+                          "No items match your current filter."
+                        )}
                       </td>
                     </tr>
                   )}
@@ -1005,6 +1412,153 @@ export default function CashierDashboardPage() {
           </div>
         </div>
       )}
+
+      {/* ── POS Credit (IDENI) Follow-Up & Collection (Synced with Accountant Receivables) ── */}
+      <div className="print:hidden space-y-4 pt-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-amber-100 rounded-2xl flex items-center justify-center text-amber-700 shadow-sm">
+              <Wallet size={20} />
+            </div>
+            <div>
+              <h2 className="text-xl sm:text-2xl font-black text-black">
+                POS Credits / IDENI ({creditViewMode === "day" ? selectedDate : "All Open"})
+              </h2>
+              <p className="text-xs sm:text-sm text-gray-500 font-medium">
+                {isRw
+                  ? "Ideni ryafashwe muri Bar/Restaurant rihita rijya mu myenda y'umubaruramari. Shira izina ry'umukiriya cyangwa wakire ubwishyu."
+                  : "Automatically synced to Accountant Receivables. Assign customer names or collect payment when paid."}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex bg-gray-100 p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setCreditViewMode("day")}
+                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  creditViewMode === "day" ? "bg-black text-gold" : "text-gray-600 hover:text-black"
+                }`}
+              >
+                {selectedDate === todayIso ? (isRw ? "Uyu Munsi" : "Today") : selectedDate} ({dayPosCredits.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreditViewMode("open")}
+                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  creditViewMode === "open" ? "bg-black text-gold" : "text-gray-600 hover:text-black"
+                }`}
+              >
+                {isRw ? "Ideni Ryose Ritarishyurwa" : "All Open Credits"} ({openPosCredits.length})
+              </button>
+            </div>
+            {(currentUser?.role === "admin" || currentUser?.role === "manager" || currentUser?.role === "accountant") && (
+              <Link
+                href={`/${lang}/dashboard/finance`}
+                className="inline-flex items-center gap-1 text-xs font-black bg-amber-50 hover:bg-amber-100 text-amber-900 px-3 py-1.5 rounded-xl border border-amber-200"
+              >
+                Accountant Receivables <ArrowRight size={12} />
+              </Link>
+            )}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-3xl border-2 border-gray-100 shadow-sm overflow-hidden">
+          {visiblePosCredits.length === 0 ? (
+            <div className="p-8 text-center text-gray-400 font-medium text-sm">
+              {creditViewMode === "day"
+                ? isRw
+                  ? `Nta deni (IDENI) ryanditswe ku itariki ${selectedDate}.`
+                  : `No POS credit (IDENI) recorded for ${selectedDate}.`
+                : isRw
+                ? "Nta deni rya POS ritarishyurwa."
+                : "All POS credits (IDENI) are fully collected."}
+            </div>
+          ) : (
+            <div className="divide-y divide-gray-100">
+              {visiblePosCredits.map((c) => (
+                <div
+                  key={c.id}
+                  className="p-4 sm:px-6 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-amber-50/30 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-black text-black text-sm">{c.customerName}</p>
+                      <span
+                        className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
+                          c.status === "Paid"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : c.status === "Partially Paid"
+                            ? "bg-blue-100 text-blue-800"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {c.status}
+                      </span>
+                      <span className="text-[10px] font-mono text-gray-400">{c.id}</span>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      Date: {c.date}
+                      {c.roomNumber ? ` · ${c.roomNumber}` : ""}
+                      {c.phone ? ` · ${c.phone}` : ""}
+                      {` · Total: RWF ${fmt(c.totalAmount)} · Paid: RWF ${fmt(c.paidAmount)}`}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                    <span
+                      className={`text-sm font-black tabular-nums mr-1 ${
+                        c.balanceDue > 0 ? "text-red-600" : "text-emerald-600"
+                      }`}
+                    >
+                      {c.balanceDue > 0 ? `Due: RWF ${fmt(c.balanceDue)}` : "Settled"}
+                    </span>
+                    {c.balanceDue > 0 && c.source === "pos_work_period" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreditModalErr(null);
+                          setSplittingCredit(c);
+                          setSplitForm({
+                            customerName: "",
+                            phone: "",
+                            roomNumber: "",
+                            amount: "",
+                            notes: "",
+                          });
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold text-xs cursor-pointer"
+                      >
+                        <UserPlus size={13} /> Assign Guest
+                      </button>
+                    )}
+                    {c.balanceDue > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreditModalErr(null);
+                          setCollectingCredit(c);
+                          setCollectForm({
+                            amount: String(c.balanceDue),
+                            paymentMethod: "Cash",
+                            date: todayIso,
+                            paidBy: c.source === "pos_work_period" ? "" : c.customerName,
+                            reference: "",
+                            note: "",
+                          });
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs cursor-pointer shadow-xs"
+                      >
+                        Collect Payment
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* ── Sauna & Wellness Service Payments (Filtered to Selected Date) ── */}
       <div className="print:hidden space-y-4 pt-4">
@@ -1197,7 +1751,13 @@ export default function CashierDashboardPage() {
                           </div>
                           <p className="text-xs text-gray-500 font-medium mt-0.5">
                             {entry.periodFrom} → {entry.periodTo}
-                            {entry.totalItemsSold > 0 && ` · ${entry.totalItemsSold} items sold`}
+                            {entry.hasWorkPeriod && (
+                              <>
+                                {` · Cash ${fmt(entry.cashAmount || 0)} · CODE ${fmt((entry.codePosAmount || 0) + (entry.cardAmount || 0))}`}
+                                {(entry.creditAmount || 0) > 0 && ` · IDENI ${fmt(entry.creditAmount || 0)}`}
+                              </>
+                            )}
+                            {entry.totalItemsSold > 0 && ` · ${entry.totalItemsSold} items`}
                           </p>
                         </div>
                       </div>
@@ -1342,6 +1902,198 @@ export default function CashierDashboardPage() {
       </div>
     </div>
 
+    {/* ── Cashier Modals: Collect POS Credit & Assign Guest ─────────────── */}
+    {collectingCredit && (
+      <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 print:hidden">
+        <div className="bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-7 w-full max-w-md max-h-[90dvh] overflow-y-auto shadow-2xl relative">
+          <button
+            type="button"
+            onClick={() => setCollectingCredit(null)}
+            className="absolute top-5 right-5 p-2 text-gray-400 hover:text-black rounded-full cursor-pointer"
+          >
+            <X size={20} />
+          </button>
+          <h3 className="text-xl font-black text-black mb-1">Collect POS Credit (IDENI)</h3>
+          <p className="text-xs text-gray-500 mb-4">
+            {collectingCredit.customerName} ({collectingCredit.id}) · Remaining:{" "}
+            <strong className="text-red-600">RWF {fmt(collectingCredit.balanceDue)}</strong>
+          </p>
+          {creditModalErr && (
+            <div className="mb-3 p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700">
+              {creditModalErr}
+            </div>
+          )}
+          <form onSubmit={handleCollectCreditSubmit} className="space-y-3.5">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                  Amount (RWF) *
+                </label>
+                <input
+                  required
+                  type="number"
+                  min="1"
+                  max={collectingCredit.balanceDue}
+                  value={collectForm.amount}
+                  onChange={(e) => setCollectForm({ ...collectForm, amount: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 font-black text-black focus:outline-none focus:border-yellow-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                  Method *
+                </label>
+                <select
+                  value={collectForm.paymentMethod}
+                  onChange={(e) => setCollectForm({ ...collectForm, paymentMethod: e.target.value })}
+                  className="w-full px-3 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm font-bold text-black focus:outline-none focus:border-yellow-400"
+                >
+                  <option value="Cash">Cash</option>
+                  <option value="Mobile Money">Mobile Money (CODE/POS)</option>
+                  <option value="Bank Transfer">Bank Transfer</option>
+                  <option value="Card">Card</option>
+                </select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                  Collection Date *
+                </label>
+                <input
+                  required
+                  type="date"
+                  max={todayIso}
+                  value={collectForm.date}
+                  onChange={(e) => setCollectForm({ ...collectForm, date: e.target.value })}
+                  className="w-full px-3 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm font-bold text-black focus:outline-none focus:border-yellow-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                  Paid By (Name)
+                </label>
+                <input
+                  type="text"
+                  value={collectForm.paidBy}
+                  onChange={(e) => setCollectForm({ ...collectForm, paidBy: e.target.value })}
+                  placeholder="Customer name"
+                  className="w-full px-3 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm text-black focus:outline-none focus:border-yellow-400"
+                />
+              </div>
+            </div>
+            <input
+              type="text"
+              value={collectForm.note}
+              onChange={(e) => setCollectForm({ ...collectForm, note: e.target.value })}
+              placeholder="Optional receipt ref or note..."
+              className="w-full px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm text-black focus:outline-none focus:border-yellow-400"
+            />
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setCollectingCredit(null)}
+                className="flex-1 py-2.5 rounded-xl font-bold border-2 border-gray-200 text-gray-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creditBusy}
+                className="flex-1 py-2.5 rounded-xl font-black bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer disabled:opacity-50"
+              >
+                {creditBusy ? "Saving..." : "Confirm Collection"}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    )}
+
+    {splittingCredit && (
+      <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 print:hidden">
+        <div className="bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-7 w-full max-w-md max-h-[90dvh] overflow-y-auto shadow-2xl relative">
+          <button
+            type="button"
+            onClick={() => setSplittingCredit(null)}
+            className="absolute top-5 right-5 p-2 text-gray-400 hover:text-black rounded-full cursor-pointer"
+          >
+            <X size={20} />
+          </button>
+          <h3 className="text-xl font-black text-black mb-1">Assign Guest to IDENI Credit</h3>
+          <p className="text-xs text-gray-500 mb-4">
+            Tag a customer from {splittingCredit.id} (Remaining batch: RWF {fmt(splittingCredit.balanceDue)}) so the Accountant can follow up directly.
+          </p>
+          {creditModalErr && (
+            <div className="mb-3 p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700">
+              {creditModalErr}
+            </div>
+          )}
+          <form onSubmit={handleSplitCreditSubmit} className="space-y-3.5">
+            <input
+              required
+              type="text"
+              value={splitForm.customerName}
+              onChange={(e) => setSplitForm({ ...splitForm, customerName: e.target.value })}
+              placeholder="Customer / Guest Full Name *"
+              className="w-full px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 font-bold text-black focus:outline-none focus:border-yellow-400"
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <input
+                required
+                type="number"
+                min="1"
+                max={splittingCredit.balanceDue}
+                value={splitForm.amount}
+                onChange={(e) => setSplitForm({ ...splitForm, amount: e.target.value })}
+                placeholder={`Amount (max ${splittingCredit.balanceDue}) *`}
+                className="w-full px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 font-black text-black focus:outline-none focus:border-yellow-400"
+              />
+              <input
+                type="tel"
+                value={splitForm.phone}
+                onChange={(e) => setSplitForm({ ...splitForm, phone: e.target.value })}
+                placeholder="Phone (Optional)"
+                className="w-full px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm text-black focus:outline-none focus:border-yellow-400"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <input
+                type="text"
+                value={splitForm.roomNumber}
+                onChange={(e) => setSplitForm({ ...splitForm, roomNumber: e.target.value })}
+                placeholder="Room # (Optional)"
+                className="w-full px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm text-black focus:outline-none focus:border-yellow-400"
+              />
+              <input
+                type="text"
+                value={splitForm.notes}
+                onChange={(e) => setSplitForm({ ...splitForm, notes: e.target.value })}
+                placeholder="Items / Note"
+                className="w-full px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm text-black focus:outline-none focus:border-yellow-400"
+              />
+            </div>
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setSplittingCredit(null)}
+                className="flex-1 py-2.5 rounded-xl font-bold border-2 border-gray-200 text-gray-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creditBusy}
+                className="flex-1 py-2.5 rounded-xl font-black bg-black hover:bg-yellow-400 hover:text-black text-white cursor-pointer disabled:opacity-50"
+              >
+                {creditBusy ? "Assigning..." : "Assign Guest"}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    )}
+
     {/* ── Official Printed Cashier / POS Report (Lazy-Mounted only when printing) ──── */}
     {isPrinting && r && (
       <PrintableReportShell
@@ -1381,6 +2133,53 @@ export default function CashierDashboardPage() {
             {searchQuery.trim() !== "" && <span>Search = &ldquo;{searchQuery.trim()}&rdquo;</span>}
             <span> ({filteredSales.length} of {allSales.length} items shown)</span>
           </div>
+        )}
+
+        {/* 0. Work Period Payment Channels & Voids Breakdown (when available) */}
+        {r.hasWorkPeriod && (
+          <PrintableSection
+            title="Payment Channels & Night Audit Control"
+            rightMeta={
+              r.voidCount
+                ? `${r.ticketCount || 0} tickets · ${r.voidCount} voids (RWF ${fmt(r.voidAmount || 0)})`
+                : `${r.ticketCount || 0} tickets`
+            }
+          >
+            <table className="w-full border-collapse border border-gray-300 text-[10px]">
+              <thead>
+                <tr className="bg-gray-100 text-left">
+                  <th className="border border-gray-300 px-2 py-1.5 font-bold">Payment Channel</th>
+                  <th className="border border-gray-300 px-2 py-1.5 font-bold">Accounting Treatment</th>
+                  <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Share</th>
+                  <th className="border border-gray-300 px-2 py-1.5 font-bold text-right">Amount (RWF)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(r.payments || []).map((pay: PosPaymentBreakdownItem, idx: number) => (
+                  <tr key={`${pay.name}-${idx}`} className={idx % 2 === 1 ? "bg-gray-50/50" : ""}>
+                    <td className="border border-gray-300 px-2 py-1 font-semibold">{pay.name}</td>
+                    <td className="border border-gray-300 px-2 py-1">
+                      {pay.kind === "credit" ? "Accounts Receivable (IDENI)" : "Collected Operating Cash"}
+                    </td>
+                    <td className="border border-gray-300 px-2 py-1 text-right tabular-nums">{pay.percent}</td>
+                    <td className="border border-gray-300 px-2 py-1 text-right font-bold tabular-nums">
+                      {fmt(pay.amount)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="bg-gray-100 font-black">
+                  <td colSpan={3} className="border border-gray-300 px-2 py-1.5">
+                    TOTAL COLLECTED (EXCL. IDENI) / GROSS POS
+                  </td>
+                  <td className="border border-gray-300 px-2 py-1.5 text-right tabular-nums">
+                    RWF {fmt(r.collectedAmount || 0)} / {fmt(r.grandTotalAmount)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </PrintableSection>
         )}
 
         {/* 1. Category Breakdown Table */}

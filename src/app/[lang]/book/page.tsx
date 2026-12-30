@@ -642,7 +642,7 @@ function BookingCheckoutContent() {
       </div>
 
       {/* Visual Room Selector Strip — Images Immediately Visible */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-8">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-8">
         {ROOM_CATEGORIES.map((cat) => {
           const isSelected = selectedCategory.id === cat.id;
           const catStatus = getCategoryPriceStatus(cat.id, roomsData);

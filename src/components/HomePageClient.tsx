@@ -254,6 +254,7 @@ export default function HomePageClient({
     superior: isRw ? "34 m² · Sky View" : "34 m² · Sky View",
     deluxe: isRw ? "46 m² · Balcony" : "46 m² · Private Balcony",
     "executive-suite": isRw ? "72 m² · VIP Lounge" : "72 m² · VIP Lounge",
+    economy: isRw ? "18 m² · Icyumba n'ubwogero" : "18 m² · Room & Bath",
   };
 
   return (
@@ -534,11 +535,11 @@ export default function HomePageClient({
             </motion.div>
           </div>
 
-          {/* 4 Luxury Architectural Cards (Interactive snap carousel on mobile, 4-col gallery on desktop) */}
+          {/* 5 Room Category Cards (Interactive snap carousel on mobile, 5-col gallery on desktop) */}
           <div
             ref={roomsScrollRef}
             onScroll={handleRoomsScroll}
-            className="flex lg:grid overflow-x-auto lg:overflow-visible snap-x snap-mandatory lg:snap-none gap-4 sm:gap-6 lg:grid-cols-4 pb-2 lg:pb-0 -mx-5 px-5 sm:-mx-8 sm:px-8 lg:mx-0 lg:px-0 no-scrollbar scroll-smooth"
+            className="flex lg:grid overflow-x-auto lg:overflow-visible snap-x snap-mandatory lg:snap-none gap-4 sm:gap-5 lg:grid-cols-5 pb-2 lg:pb-0 -mx-5 px-5 sm:-mx-8 sm:px-8 lg:mx-0 lg:px-0 no-scrollbar scroll-smooth"
           >
             {ROOM_CATEGORIES.map((cat, index) => {
               const priceStatus = getCategoryPriceStatus(cat.id, roomsData);

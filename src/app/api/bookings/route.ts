@@ -11,6 +11,7 @@ import {
 import { getOptionalStaff, requireStaff } from '@/lib/apiAuth';
 import { sendBookingNotificationEmail } from '@/lib/email';
 import { sortRecentFirst } from '@/lib/sortRecent';
+import { extractIsoDate, getTodayIso } from '@/lib/dateFilters';
 
 export async function GET(req: Request) {
   const auth = await requireStaff(req, ['admin', 'manager', 'receptionist', 'accountant']);
@@ -29,7 +30,12 @@ export async function GET(req: Request) {
       if (isNaN(advancePaid) || (rawAdvance === undefined && paymentStatus === 'Full Paid')) {
         advancePaid = paymentStatus === 'Full Paid' ? amount : 0;
       }
-      const advanceDate = row.get('AdvanceDate') || row.get('CheckInDate') || '';
+      const rawAdvanceDate = row.get('AdvanceDate') || '';
+      const createdIso = extractIsoDate(row.get('CreatedAt') || '') || '';
+      const advanceDate =
+        advancePaid > 0
+          ? rawAdvanceDate || createdIso || row.get('CheckInDate') || ''
+          : '';
       const consumedAmount = parseFloat(row.get('ConsumedAmount') || '0') || 0;
 
       const rawId = String(row.get('BookingID') || `ROW-${idx + 2}`);
@@ -106,7 +112,10 @@ export async function POST(req: Request) {
           ? amount
           : 0)
       : 0;
-    const advanceDate = body.advanceDate || body.checkIn || new Date().toISOString().split('T')[0];
+    const advanceDate =
+      advancePaid > 0
+        ? body.advanceDate || getTodayIso()
+        : '';
 
     await withSheetRetry(() =>
       sheet.addRow({
@@ -219,7 +228,7 @@ export async function PUT(req: Request) {
       if (body.paymentMethod) rowToUpdate.set('PaymentMethod', body.paymentMethod);
       if (body.paymentStatus) rowToUpdate.set('PaymentStatus', body.paymentStatus);
       if (body.advancePaid !== undefined) rowToUpdate.set('AdvancePaid', body.advancePaid);
-      if (body.advanceDate) rowToUpdate.set('AdvanceDate', body.advanceDate);
+      if (body.advanceDate !== undefined) rowToUpdate.set('AdvanceDate', body.advanceDate);
       if (body.consumedAmount !== undefined) rowToUpdate.set('ConsumedAmount', body.consumedAmount);
       if (body.guestCount !== undefined) rowToUpdate.set('GuestCount', body.guestCount);
       if (body.specialRequests !== undefined) rowToUpdate.set('SpecialRequests', sanitizeSheetText(body.specialRequests));

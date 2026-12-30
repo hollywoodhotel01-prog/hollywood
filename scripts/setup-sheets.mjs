@@ -34,10 +34,20 @@ export const SCHEMA = {
     'TotalPaidToDate', 'RemainingBalance', 'PaymentStatus', 'Notes', 'CreatedAt',
     'CustomerJSON', 'VendorJSON'
   ],
-  DailyReports: ['Date', 'PeriodFrom', 'PeriodTo', 'TotalSales', 'TotalItemsSold', 'UploadedAt'],
+  DailyReports: [
+    'Date', 'PeriodFrom', 'PeriodTo', 'TotalSales', 'TotalItemsSold', 'UploadedAt',
+    'CashAmount', 'CodePosAmount', 'CardAmount', 'BankTransferAmount', 'CreditAmount',
+    'CollectedAmount', 'TicketCount', 'OrderCount', 'VoidCount', 'VoidAmount',
+    'HasWorkPeriod', 'HasItemSales', 'PaymentsJson'
+  ],
   SalesDetail: ['Date', 'ItemName', 'Quantity', 'Amount'],
   CategorySales: ['Date', 'Category', 'PercentOfAmount', 'Amount'],
-  SaunaBookings: ['BookingID', 'GuestName', 'Phone', 'Date', 'TimeSlot', 'Guests', 'SessionType', 'Status', 'Price', 'Amount', 'PaymentMethod', 'PaymentStatus', 'Notes', 'RoomNumber', 'CreatedAt']
+  SaunaBookings: ['BookingID', 'GuestName', 'Phone', 'Date', 'TimeSlot', 'Guests', 'SessionType', 'Status', 'Price', 'Amount', 'PaymentMethod', 'PaymentStatus', 'Notes', 'RoomNumber', 'CreatedAt'],
+  PosCredits: [
+    'CreditID', 'Date', 'Source', 'ParentID', 'CustomerName', 'Phone', 'RoomNumber',
+    'TotalAmount', 'PaidAmount', 'BalanceDue', 'Status', 'PaymentsJson', 'Notes',
+    'CreatedBy', 'CreatedAt', 'UpdatedAt'
+  ]
 };
 
 async function run() {
